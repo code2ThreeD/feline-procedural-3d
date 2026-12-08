@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Feline Procedural 3D · V2.1 比例美学重塑 + 27 骨骼校准 + 皮肤受压形变</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --panel: rgba(16, 19, 25, 0.82);
+      --border: rgba(255, 255, 255, 0.13);
+      --accent: #f59e0b;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      user-select: none;
+    }
+    #viewport { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    #hud-top {
+      position: fixed; top: 14px; left: 16px; right: 16px; z-index: 10;
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; pointer-events: none; flex-wrap: wrap;
+    }
+    .pill {
+      pointer-events: auto; display: inline-flex; align-items: center; gap: 10px;
+      padding: 7px 14px; border-radius: 999px;
+      background: var(--panel); border: 1px solid var(--border);
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      font-size: 12px; font-weight: 600;
+    }
+    .stat-pair { display: inline-flex; gap: 4px; color: var(--muted); }
+    .stat-pair strong { color: #fde68a; font-variant-numeric: tabular-nums; }
+
+    #panel {
+      position: fixed; top: 58px; right: 16px; bottom: 48px; z-index: 10;
+      width: min(312px, 88vw);
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 16px; padding: 13px;
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      display: flex; flex-direction: column; gap: 10px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+      overflow-y: auto;
+    }
+    #panel::-webkit-scrollbar { width: 5px; }
+    #panel::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 4px; }
+    .sec-label { font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 5px; letter-spacing: 0.04em; }
+    .btn-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+    .seg-btn {
+      background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #e5e7eb; border-radius: 8px; padding: 5px 9px; font-size: 11px; font-weight: 600;
+      cursor: pointer; transition: all 0.14s;
+    }
+    .seg-btn:hover { background: rgba(255, 255, 255, 0.14); }
+    .seg-btn.active { background: rgba(245, 158, 11, 0.24); border-color: rgba(245, 158, 11, 0.8); color: #fef3c7; }
+
+    .rig-box {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 10px; padding: 9px;
+      display: flex; flex-direction: column; gap: 7px;
+    }
+    .rig-box.disabled { opacity: 0.42; pointer-events: none; }
+
+    .slider-row { display: flex; flex-direction: column; gap: 3px; }
+    .slider-head { display: flex; justify-content: space-between; font-size: 11px; color: #d1d5db; }
+    .slider-head span:last-child { color: #fde68a; font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; height: 14px; }
+
+    .footer-hint {
+      position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 10;
+      padding: 5px 14px; border-radius: 999px;
+      background: var(--panel); border: 1px solid var(--border);
+      font-size: 11px; color: var(--muted); pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport"></div>
+
+  <div id="hud-top">
+    <div class="pill">
+      <span style="color:#f59e0b;">●</span>
+      <span>Feline Procedural 3D · V2.1 成猫比例 / 柔顺尾 / 皮肤受压形变</span>
+    </div>
+    <div class="pill">
+      <span class="stat-pair">网格面 <strong id="stat-tris">-</strong></span>
+      <span class="stat-pair">3D发丝 <strong id="stat-strands">-</strong></span>
+      <span class="stat-pair">骨骼 <strong>27</strong></span>
+      <span class="stat-pair">耗时 <strong id="stat-ms">-</strong></span>
+    </div>
+  </div>
+
+  <aside id="panel">
+    <div>
+      <div class="sec-label">基础姿态模式 (Base Pose)</div>
+      <div class="btn-grid">
+        <button class="seg-btn active" data-pose="standing">四肢站立 (27骨骼可动)</button>
+        <button class="seg-btn" data-pose="seated">端庄坐姿</button>
+      </div>
+    </div>
+
+    <div id="motion-controls" class="rig-box">
+      <div class="sec-label" style="margin-bottom:2px;">27 骨骼生物力学动作 (Motion Engine)</div>
+      <div class="btn-grid">
+        <button class="seg-btn active" data-motion="walk">🐾 优雅猫步</button>
+        <button class="seg-btn" data-motion="run">⚡ 疾驰奔跑</button>
+        <button class="seg-btn" data-motion="lick">👅 舔爪洗脸</button>
+        <button class="seg-btn" data-motion="sitstand">🪑 坐着站起来</button>
+        <button class="seg-btn" data-motion="liestand">🛏️ 卧着站起来</button>
+        <button class="seg-btn" data-motion="groomalert">👂 舔毛后警觉</button>
+        <button class="seg-btn" data-motion="manual">✋ 手动静姿</button>
+        <button class="seg-btn" id="btn-skel">🦴 显示27骨骼</button>
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>动作播放速度</span><span id="val-speed">1.00x</span></div>
+        <input type="range" id="sl-speed" min="0.15" max="2.0" step="0.05" value="1.0" />
+      </div>
+    </div>
+
+    <div id="rig-controls" class="rig-box">
+      <div class="sec-label" style="margin-bottom:2px;">手动精调滑块 (拖动自动切手动静姿)</div>
+      <div class="btn-grid">
+        <button class="seg-btn" data-action="neutral">自然站立</button>
+        <button class="seg-btn" data-action="wave">招财抬爪</button>
+        <button class="seg-btn" data-action="stretch">伸懒腰</button>
+        <button class="seg-btn" data-action="pounce">伏地蓄力</button>
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>抬头 / 低头</span><span id="val-headPitch">0°</span></div>
+        <input type="range" id="sl-headPitch" min="-0.65" max="0.55" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>左右转头</span><span id="val-headYaw">0°</span></div>
+        <input type="range" id="sl-headYaw" min="-0.85" max="0.85" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>歪头杀 (Head Roll)</span><span id="val-headRoll">0°</span></div>
+        <input type="range" id="sl-headRoll" min="-0.55" max="0.55" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>耳朵后压 (飞机耳)</span><span id="val-earPin">0%</span></div>
+        <input type="range" id="sl-earPin" min="0" max="1.0" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>拱背 / 塌腰 (双节脊柱)</span><span id="val-spineArch">0%</span></div>
+        <input type="range" id="sl-spineArch" min="-0.75" max="0.65" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>左前爪抬起</span><span id="val-leftPawLift">0%</span></div>
+        <input type="range" id="sl-leftPawLift" min="0" max="1.0" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>右前爪抬起</span><span id="val-rightPawLift">0%</span></div>
+        <input type="range" id="sl-rightPawLift" min="0" max="1.0" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>前腕弯曲 (Wrist Flex)</span><span id="val-wristFlex">0%</span></div>
+        <input type="range" id="sl-wristFlex" min="-0.4" max="1.0" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>四肢蹲伏 (Crouch)</span><span id="val-crouch">0%</span></div>
+        <input type="range" id="sl-crouch" min="0" max="0.85" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>尾巴左右摆 (4节尾)</span><span id="val-tailWag">0%</span></div>
+        <input type="range" id="sl-tailWag" min="-0.9" max="0.9" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>尾巴翘起 / 垂下</span><span id="val-tailLift">0%</span></div>
+        <input type="range" id="sl-tailLift" min="-0.9" max="0.65" step="0.02" value="0" />
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-label">检视景别 (Static Framing)</div>
+      <div class="btn-grid">
+        <button class="seg-btn active" data-view="full">全身视角</button>
+        <button class="seg-btn" data-view="profile">正侧面</button>
+        <button class="seg-btn" data-view="head">头部特写</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-label">管线分层检视 (Pipeline Stage)</div>
+      <div class="btn-grid">
+        <button class="seg-btn" data-stage="clay">1. SDF 素模</button>
+        <button class="seg-btn" data-stage="organs">2. 素模+器官</button>
+        <button class="seg-btn active" data-stage="full">3. 完整毛发</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-label">毛色基因 (Coat Genome)</div>
+      <div class="btn-grid">
+        <button class="seg-btn active" data-coat="0">橘猫</button>
+        <button class="seg-btn" data-coat="1">狸花猫</button>
+        <button class="seg-btn" data-coat="2">三花猫</button>
+        <button class="seg-btn" data-coat="3">奶牛猫</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-label">发丝渲染精度 (GPU Skinning)</div>
+      <div class="btn-grid">
+        <button class="seg-btn" data-density="70000">标准 7万</button>
+        <button class="seg-btn active" data-density="120000">超清 12万</button>
+        <button class="seg-btn" data-density="160000">极致 16万</button>
+      </div>
+    </div>
+
+    <div class="slider-row">
+      <div class="slider-head"><span>毛发长度倍率</span><span id="val-fur-len">1.00x</span></div>
+      <input type="range" id="sl-fur-len" min="0.4" max="1.6" step="0.05" value="1.0" />
+    </div>
+    <div class="slider-row">
+      <div class="slider-head"><span>毛流自然微卷</span><span id="val-clump">45%</span></div>
+      <input type="range" id="sl-clump" min="0" max="1.2" step="0.05" value="0.45" />
+    </div>
+    <div class="slider-row">
+      <div class="slider-head"><span>竖瞳缩放</span><span id="val-pupil">24%</span></div>
+      <input type="range" id="sl-pupil" min="0.1" max="0.68" step="0.02" value="0.24" />
+    </div>
+    <div class="slider-row">
+      <div class="slider-head"><span>影棚主光角度</span><span id="val-light">42°</span></div>
+      <input type="range" id="sl-light" min="-150" max="150" step="2" value="42" />
+    </div>
+
+    <div class="btn-grid">
+      <button class="seg-btn" id="btn-spin" style="width:100%;">↻ 360° 展台自动旋转</button>
+    </div>
+  </aside>
+
+  <div class="footer-hint">拖拽 360° 旋转 · 滚轮缩放 · 右上可一键切换「优雅猫步 / 疾驰奔跑 / 舔爪洗脸 / 手动静姿」与 27 骨骼透视</div>
+
+  <script type="module">
+    import { bootFelineAssetStudio } from './src/main.js';
+    window.addEventListener('load', () => bootFelineAssetStudio());
+  </script>
+</body>
+</html>

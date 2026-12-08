@@ -1,0 +1,2947 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Feline Procedural 3D · V2.1 比例美学重塑 + 27 骨骼校准 + 皮肤受压形变</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --panel: rgba(16, 19, 25, 0.82);
+      --border: rgba(255, 255, 255, 0.13);
+      --accent: #f59e0b;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      user-select: none;
+    }
+    #viewport { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    #hud-top {
+      position: fixed; top: 14px; left: 16px; right: 16px; z-index: 10;
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; pointer-events: none; flex-wrap: wrap;
+    }
+    .pill {
+      pointer-events: auto; display: inline-flex; align-items: center; gap: 10px;
+      padding: 7px 14px; border-radius: 999px;
+      background: var(--panel); border: 1px solid var(--border);
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      font-size: 12px; font-weight: 600;
+    }
+    .stat-pair { display: inline-flex; gap: 4px; color: var(--muted); }
+    .stat-pair strong { color: #fde68a; font-variant-numeric: tabular-nums; }
+
+    #panel {
+      position: fixed; top: 58px; right: 16px; bottom: 48px; z-index: 10;
+      width: min(312px, 88vw);
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 16px; padding: 13px;
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+      display: flex; flex-direction: column; gap: 10px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+      overflow-y: auto;
+    }
+    #panel::-webkit-scrollbar { width: 5px; }
+    #panel::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.18); border-radius: 4px; }
+    .sec-label { font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 5px; letter-spacing: 0.04em; }
+    .btn-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+    .seg-btn {
+      background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #e5e7eb; border-radius: 8px; padding: 5px 9px; font-size: 11px; font-weight: 600;
+      cursor: pointer; transition: all 0.14s;
+    }
+    .seg-btn:hover { background: rgba(255, 255, 255, 0.14); }
+    .seg-btn.active { background: rgba(245, 158, 11, 0.24); border-color: rgba(245, 158, 11, 0.8); color: #fef3c7; }
+
+    .rig-box {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 10px; padding: 9px;
+      display: flex; flex-direction: column; gap: 7px;
+    }
+    .rig-box.disabled { opacity: 0.42; pointer-events: none; }
+
+    .slider-row { display: flex; flex-direction: column; gap: 3px; }
+    .slider-head { display: flex; justify-content: space-between; font-size: 11px; color: #d1d5db; }
+    .slider-head span:last-child { color: #fde68a; font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; height: 14px; }
+
+    .footer-hint {
+      position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); z-index: 10;
+      padding: 5px 14px; border-radius: 999px;
+      background: var(--panel); border: 1px solid var(--border);
+      font-size: 11px; color: var(--muted); pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="viewport"></div>
+
+  <div id="hud-top">
+    <div class="pill">
+      <span style="color:#f59e0b;">●</span>
+      <span>Feline Procedural 3D · V2.1 成猫比例 / 柔顺尾 / 皮肤受压形变</span>
+    </div>
+    <div class="pill">
+      <span class="stat-pair">网格面 <strong id="stat-tris">-</strong></span>
+      <span class="stat-pair">3D发丝 <strong id="stat-strands">-</strong></span>
+      <span class="stat-pair">骨骼 <strong>27</strong></span>
+      <span class="stat-pair">耗时 <strong id="stat-ms">-</strong></span>
+    </div>
+  </div>
+
+  <aside id="panel">
+    <div>
+      <div class="sec-label">基础姿态模式 (Base Pose)</div>
+      <div class="btn-grid">
+        <button class="seg-btn active" data-pose="standing">四肢站立 (27骨骼可动)</button>
+        <button class="seg-btn" data-pose="seated">端庄坐姿</button>
+      </div>
+    </div>
+
+    <div id="motion-controls" class="rig-box">
+      <div class="sec-label" style="margin-bottom:2px;">27 骨骼生物力学动作 (Motion Engine)</div>
+      <div class="btn-grid">
+        <button class="seg-btn active" data-motion="walk">🐾 优雅猫步</button>
+        <button class="seg-btn" data-motion="run">⚡ 疾驰奔跑</button>
+        <button class="seg-btn" data-motion="lick">👅 舔爪洗脸</button>
+        <button class="seg-btn" data-motion="manual">✋ 手动静姿</button>
+        <button class="seg-btn" id="btn-skel">🦴 显示27骨骼</button>
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>动作播放速度</span><span id="val-speed">1.00x</span></div>
+        <input type="range" id="sl-speed" min="0.15" max="2.0" step="0.05" value="1.0" />
+      </div>
+    </div>
+
+    <div id="rig-controls" class="rig-box">
+      <div class="sec-label" style="margin-bottom:2px;">手动精调滑块 (拖动自动切手动静姿)</div>
+      <div class="btn-grid">
+        <button class="seg-btn" data-action="neutral">自然站立</button>
+        <button class="seg-btn" data-action="wave">招财抬爪</button>
+        <button class="seg-btn" data-action="stretch">伸懒腰</button>
+        <button class="seg-btn" data-action="pounce">伏地蓄力</button>
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>抬头 / 低头</span><span id="val-headPitch">0°</span></div>
+        <input type="range" id="sl-headPitch" min="-0.65" max="0.55" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>左右转头</span><span id="val-headYaw">0°</span></div>
+        <input type="range" id="sl-headYaw" min="-0.85" max="0.85" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>歪头杀 (Head Roll)</span><span id="val-headRoll">0°</span></div>
+        <input type="range" id="sl-headRoll" min="-0.55" max="0.55" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>耳朵后压 (飞机耳)</span><span id="val-earPin">0%</span></div>
+        <input type="range" id="sl-earPin" min="0" max="1.0" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>拱背 / 塌腰 (双节脊柱)</span><span id="val-spineArch">0%</span></div>
+        <input type="range" id="sl-spineArch" min="-0.75" max="0.65" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>左前爪抬起</span><span id="val-leftPawLift">0%</span></div>
+        <input type="range" id="sl-leftPawLift" min="0" max="1.0" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>右前爪抬起</span><span id="val-rightPawLift">0%</span></div>
+        <input type="range" id="sl-rightPawLift" min="0" max="1.0" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>前腕弯曲 (Wrist Flex)</span><span id="val-wristFlex">0%</span></div>
+        <input type="range" id="sl-wristFlex" min="-0.4" max="1.0" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>四肢蹲伏 (Crouch)</span><span id="val-crouch">0%</span></div>
+        <input type="range" id="sl-crouch" min="0" max="0.85" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>尾巴左右摆 (4节尾)</span><span id="val-tailWag">0%</span></div>
+        <input type="range" id="sl-tailWag" min="-0.9" max="0.9" step="0.02" value="0" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>尾巴翘起 / 垂下</span><span id="val-tailLift">0%</span></div>
+        <input type="range" id="sl-tailLift" min="-0.9" max="0.65" step="0.02" value="0" />
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-label">检视景别 (Static Framing)</div>
+      <div class="btn-grid">
+        <button class="seg-btn active" data-view="full">全身视角</button>
+        <button class="seg-btn" data-view="profile">正侧面</button>
+        <button class="seg-btn" data-view="head">头部特写</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-label">管线分层检视 (Pipeline Stage)</div>
+      <div class="btn-grid">
+        <button class="seg-btn" data-stage="clay">1. SDF 素模</button>
+        <button class="seg-btn" data-stage="organs">2. 素模+器官</button>
+        <button class="seg-btn active" data-stage="full">3. 完整毛发</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-label">毛色基因 (Coat Genome)</div>
+      <div class="btn-grid">
+        <button class="seg-btn active" data-coat="0">橘猫</button>
+        <button class="seg-btn" data-coat="1">狸花猫</button>
+        <button class="seg-btn" data-coat="2">三花猫</button>
+        <button class="seg-btn" data-coat="3">奶牛猫</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-label">发丝渲染精度 (GPU Skinning)</div>
+      <div class="btn-grid">
+        <button class="seg-btn" data-density="70000">标准 7万</button>
+        <button class="seg-btn active" data-density="120000">超清 12万</button>
+        <button class="seg-btn" data-density="160000">极致 16万</button>
+      </div>
+    </div>
+
+    <div class="slider-row">
+      <div class="slider-head"><span>毛发长度倍率</span><span id="val-fur-len">1.00x</span></div>
+      <input type="range" id="sl-fur-len" min="0.4" max="1.6" step="0.05" value="1.0" />
+    </div>
+    <div class="slider-row">
+      <div class="slider-head"><span>毛流自然微卷</span><span id="val-clump">45%</span></div>
+      <input type="range" id="sl-clump" min="0" max="1.2" step="0.05" value="0.45" />
+    </div>
+    <div class="slider-row">
+      <div class="slider-head"><span>竖瞳缩放</span><span id="val-pupil">24%</span></div>
+      <input type="range" id="sl-pupil" min="0.1" max="0.68" step="0.02" value="0.24" />
+    </div>
+    <div class="slider-row">
+      <div class="slider-head"><span>影棚主光角度</span><span id="val-light">42°</span></div>
+      <input type="range" id="sl-light" min="-150" max="150" step="2" value="42" />
+    </div>
+
+    <div class="btn-grid">
+      <button class="seg-btn" id="btn-spin" style="width:100%;">↻ 360° 展台自动旋转</button>
+    </div>
+  </aside>
+
+  <div class="footer-hint">拖拽 360° 旋转 · 滚轮缩放 · 右上可一键切换「优雅猫步 / 疾驰奔跑 / 舔爪洗脸 / 手动静姿」与 27 骨骼透视</div>
+
+  <script>
+/**
+ * core/sdf-math.js
+ * Precision Signed Distance Field (SDF) primitives and organic blending operators.
+ */
+const SDF = {
+  smin(a, b, k) {
+    const h = Math.max(k - Math.abs(a - b), 0.0) / k;
+    return Math.min(a, b) - h * h * k * 0.25;
+  },
+  ssub(base, cut, k) {
+    return -this.smin(-base, cut, k);
+  },
+  smax(a, b, k) {
+    return -this.smin(-a, -b, k);
+  },
+  sphere(px, py, pz, cx, cy, cz, r) {
+    const dx = px - cx, dy = py - cy, dz = pz - cz;
+    return Math.sqrt(dx * dx + dy * dy + dz * dz) - r;
+  },
+  ellipsoid(px, py, pz, cx, cy, cz, rx, ry, rz) {
+    const dx = px - cx, dy = py - cy, dz = pz - cz;
+    const k0x = dx / rx, k0y = dy / ry, k0z = dz / rz;
+    const k0 = Math.sqrt(k0x * k0x + k0y * k0y + k0z * k0z);
+    if (k0 < 1e-6) return -Math.min(rx, ry, rz);
+    const k1x = dx / (rx * rx), k1y = dy / (ry * ry), k1z = dz / (rz * rz);
+    const k1 = Math.sqrt(k1x * k1x + k1y * k1y + k1z * k1z);
+    return k0 * (k0 - 1.0) / k1;
+  },
+  capsule(px, py, pz, ax, ay, az, bx, by, bz, r) {
+    const pax = px - ax, pay = py - ay, paz = pz - az;
+    const bax = bx - ax, bay = by - ay, baz = bz - az;
+    const baDot = bax * bax + bay * bay + baz * baz;
+    const h = Math.max(0, Math.min(1, (pax * bax + pay * bay + paz * baz) / Math.max(1e-6, baDot)));
+    const dx = pax - bax * h, dy = pay - bay * h, dz = paz - baz * h;
+    return Math.sqrt(dx * dx + dy * dy + dz * dz) - r;
+  },
+  roundCone(px, py, pz, ax, ay, az, bx, by, bz, r1, r2) {
+    const bax = bx - ax, bay = by - ay, baz = bz - az;
+    const l2 = bax * bax + bay * bay + baz * baz;
+    const rr = r1 - r2;
+    const a2 = l2 - rr * rr;
+    const il2 = 1.0 / Math.max(1e-6, l2);
+    const pax = px - ax, pay = py - ay, paz = pz - az;
+    const y = pax * bax + pay * bay + paz * baz;
+    const z = y - l2;
+    const x2 = (pax * l2 - bax * y) ** 2 + (pay * l2 - bay * y) ** 2 + (paz * l2 - baz * y) ** 2;
+    const y2 = y * y * l2;
+    const z2 = z * z * l2;
+    const k = Math.sign(rr) * rr * rr * x2;
+    if (Math.sign(z) * a2 * z2 > k) return Math.sqrt(x2 + z2) * il2 - r2;
+    if (Math.sign(y) * a2 * y2 < k) return Math.sqrt(x2 + y2) * il2 - r1;
+    return (Math.sqrt(x2 * a2 * il2) + y * rr) * il2 - r1;
+  },
+  normal(fn, x, y, z, eps = 0.004) {
+    const nx = fn(x + eps, y, z) - fn(x - eps, y, z);
+    const ny = fn(x, y + eps, z) - fn(x, y - eps, z);
+    const nz = fn(x, y, z + eps) - fn(x, y, z - eps);
+    const len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1.0;
+    return [nx / len, ny / len, nz / len];
+  }
+};
+
+
+/**
+ * core/surface-nets.js
+ * Adaptive Axis-Warped Surface Nets Isosurface Extractor + Taubin Volume-Preserving Smoothing.
+ * Compresses voxel density 2.2x around the feline head, ears, nose, eyelids & mouth
+ * for razor-sharp craniofacial sculpting inside a single watertight mesh.
+ */
+
+function buildAxisCoords(minV, maxV, N, focusCenter, focusWidth, focusStrength) {
+  // Build monotonic warped 1D coordinates with higher density around focusCenter
+  const weights = new Float32Array(N);
+  let sum = 0;
+  for (let i = 0; i < N; i++) {
+    const u = (i + 0.5) / N;
+    const v = minV + u * (maxV - minV);
+    const d = (v - focusCenter) / focusWidth;
+    // Higher density => smaller step size => inverse weight
+    const density = 1.0 + focusStrength * Math.exp(-d * d);
+    const stepW = 1.0 / density;
+    weights[i] = stepW;
+    sum += stepW;
+  }
+  const coords = new Float32Array(N + 1);
+  coords[0] = minV;
+  let acc = 0;
+  for (let i = 0; i < N; i++) {
+    acc += weights[i];
+    coords[i + 1] = minV + (acc / sum) * (maxV - minV);
+  }
+  coords[N] = maxV;
+  return coords;
+}
+
+function buildSurfaceNetsGeometry(sdfFn, bounds, resolution = 66, focus = null) {
+  const [minX, minY, minZ] = bounds.min;
+  const [maxX, maxY, maxZ] = bounds.max;
+  const N = resolution;
+
+  const xs = focus
+    ? buildAxisCoords(minX, maxX, N, focus.x, focus.rx, focus.sx)
+    : buildAxisCoords(minX, maxX, N, 0, 1, 0);
+  const ys = focus
+    ? buildAxisCoords(minY, maxY, N, focus.y, focus.ry, focus.sy)
+    : buildAxisCoords(minY, maxY, N, 0, 1, 0);
+  const zs = focus
+    ? buildAxisCoords(minZ, maxZ, N, focus.z, focus.rz, focus.sz)
+    : buildAxisCoords(minZ, maxZ, N, 0, 1, 0);
+
+  const strideY = N + 1;
+  const strideZ = (N + 1) * (N + 1);
+  const field = new Float32Array((N + 1) * (N + 1) * (N + 1));
+
+  for (let k = 0; k <= N; k++) {
+    const z = zs[k];
+    for (let j = 0; j <= N; j++) {
+      const y = ys[j];
+      const baseIdx = k * strideZ + j * strideY;
+      for (let i = 0; i <= N; i++) {
+        field[baseIdx + i] = sdfFn(xs[i], y, z);
+      }
+    }
+  }
+
+  const cellVert = new Int32Array(N * N * N).fill(-1);
+  const verts = [];
+  const edges = [[0,1],[2,3],[4,5],[6,7],[0,2],[1,3],[4,6],[5,7],[0,4],[1,5],[2,6],[3,7]];
+  const cornerOff = [[0,0,0],[1,0,0],[0,1,0],[1,1,0],[0,0,1],[1,0,1],[0,1,1],[1,1,1]];
+  const vVals = new Float32Array(8);
+
+  for (let k = 0; k < N; k++) {
+    const z0 = zs[k], dz = zs[k + 1] - z0;
+    for (let j = 0; j < N; j++) {
+      const y0 = ys[j], dy = ys[j + 1] - y0;
+      for (let i = 0; i < N; i++) {
+        let mask = 0;
+        for (let c = 0; c < 8; c++) {
+          const [ox, oy, oz] = cornerOff[c];
+          const val = field[(k + oz) * strideZ + (j + oy) * strideY + (i + ox)];
+          vVals[c] = val;
+          if (val < 0) mask |= (1 << c);
+        }
+        if (mask === 0 || mask === 255) continue;
+
+        let cx = 0, cy = 0, cz = 0, count = 0;
+        for (let e = 0; e < 12; e++) {
+          const a = edges[e][0], b = edges[e][1];
+          const va = vVals[a], vb = vVals[b];
+          if ((va < 0) === (vb < 0)) continue;
+          const t = va / (va - vb);
+          const ca = cornerOff[a], cb = cornerOff[b];
+          cx += ca[0] + (cb[0] - ca[0]) * t;
+          cy += ca[1] + (cb[1] - ca[1]) * t;
+          cz += ca[2] + (cb[2] - ca[2]) * t;
+          count++;
+        }
+        if (count > 0) {
+          const inv = 1.0 / count;
+          const x0 = xs[i], dx = xs[i + 1] - x0;
+          cellVert[k * N * N + j * N + i] = verts.length / 3;
+          verts.push(x0 + cx * inv * dx, y0 + cy * inv * dy, z0 + cz * inv * dz);
+        }
+      }
+    }
+  }
+
+  const indices = [];
+  const cIdx = (i, j, k) => cellVert[k * N * N + j * N + i];
+
+  for (let k = 1; k < N; k++) {
+    for (let j = 1; j < N; j++) {
+      for (let i = 1; i < N; i++) {
+        const v0 = field[k * strideZ + j * strideY + i];
+        const vx = field[k * strideZ + j * strideY + (i + 1)];
+        if ((v0 < 0) !== (vx < 0)) {
+          const a = cIdx(i, j - 1, k - 1), b = cIdx(i, j, k - 1), c = cIdx(i, j, k), d = cIdx(i, j - 1, k);
+          if (a >= 0 && b >= 0 && c >= 0 && d >= 0) {
+            if (v0 < 0) indices.push(a, b, c, a, c, d);
+            else indices.push(a, c, b, a, d, c);
+          }
+        }
+        const vy = field[k * strideZ + (j + 1) * strideY + i];
+        if ((v0 < 0) !== (vy < 0)) {
+          const a = cIdx(i - 1, j, k - 1), b = cIdx(i - 1, j, k), c = cIdx(i, j, k), d = cIdx(i, j, k - 1);
+          if (a >= 0 && b >= 0 && c >= 0 && d >= 0) {
+            if (v0 < 0) indices.push(a, b, c, a, c, d);
+            else indices.push(a, c, b, a, d, c);
+          }
+        }
+        const vz = field[(k + 1) * strideZ + j * strideY + i];
+        if ((v0 < 0) !== (vz < 0)) {
+          const a = cIdx(i - 1, j - 1, k), b = cIdx(i, j - 1, k), c = cIdx(i, j, k), d = cIdx(i - 1, j, k);
+          if (a >= 0 && b >= 0 && c >= 0 && d >= 0) {
+            if (v0 < 0) indices.push(a, b, c, a, c, d);
+            else indices.push(a, c, b, a, d, c);
+          }
+        }
+      }
+    }
+  }
+
+  // Volume-preserving Taubin smoothing (gentle on high-res facial creases!)
+  const vCount = verts.length / 3;
+  const posArr = new Float32Array(verts);
+  const adjSum = new Float32Array(verts.length);
+  const adjCnt = new Uint16Array(vCount);
+
+  const smoothPass = (lambda) => {
+    adjSum.fill(0);
+    adjCnt.fill(0);
+    for (let t = 0; t < indices.length; t += 3) {
+      const i0 = indices[t], i1 = indices[t + 1], i2 = indices[t + 2];
+      const pairs = [[i0, i1], [i1, i2], [i2, i0]];
+      for (let p = 0; p < 3; p++) {
+        const u = pairs[p][0], v = pairs[p][1];
+        adjSum[u * 3] += posArr[v * 3]; adjSum[u * 3 + 1] += posArr[v * 3 + 1]; adjSum[u * 3 + 2] += posArr[v * 3 + 2]; adjCnt[u]++;
+        adjSum[v * 3] += posArr[u * 3]; adjSum[v * 3 + 1] += posArr[u * 3 + 1]; adjSum[v * 3 + 2] += posArr[u * 3 + 2]; adjCnt[v]++;
+      }
+    }
+    for (let i = 0; i < vCount; i++) {
+      const cnt = adjCnt[i];
+      if (!cnt) continue;
+      const inv = 1.0 / cnt;
+      posArr[i * 3] += (adjSum[i * 3] * inv - posArr[i * 3]) * lambda;
+      posArr[i * 3 + 1] += (adjSum[i * 3 + 1] * inv - posArr[i * 3 + 1]) * lambda;
+      posArr[i * 3 + 2] += (adjSum[i * 3 + 2] * inv - posArr[i * 3 + 2]) * lambda;
+    }
+  };
+  smoothPass(0.35);
+  smoothPass(-0.37);
+  smoothPass(0.24);
+
+  // Analytical SDF normals + anatomical vertex tint (subtle pink inner ear skin!)
+  const normals = new Float32Array(verts.length);
+  const colors = new Float32Array(verts.length);
+  for (let i = 0; i < vCount; i++) {
+    const px = posArr[i * 3], py = posArr[i * 3 + 1], pz = posArr[i * 3 + 2];
+    const n = SDF.normal(sdfFn, px, py, pz, 0.004);
+    normals[i * 3] = n[0]; normals[i * 3 + 1] = n[1]; normals[i * 3 + 2] = n[2];
+
+    // Subtle dermal vertex color (warm pink inside ear concha, neutral everywhere else)
+    const hOffY = (focus && focus.headY !== undefined) ? focus.headY : 1.48;
+    const hOffZ = (focus && focus.headZ !== undefined) ? focus.headZ : 0.34;
+    const hScale = (focus && focus.headScale !== undefined) ? focus.headScale : 1.0;
+    const ax = Math.abs(px) / hScale, hy = (py - hOffY) / hScale, hz = (pz - hOffZ) / hScale;
+    const inEar = (hy > 0.24 && hy < 0.45 && ax > 0.17 && ax < 0.29 && hz > -0.01 && hz < 0.11 && n[2] > 0.58) ? 1.0 : 0.0;
+    colors[i * 3] = inEar ? 0.92 : 1.0;
+    colors[i * 3 + 1] = inEar ? 0.68 : 1.0;
+    colors[i * 3 + 2] = inEar ? 0.66 : 1.0;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  return geo;
+}
+
+
+/**
+ * anatomy/feline-bust-sdf.js
+ * V2.1 Refined Adult Domestic Feline Anatomy:
+ * - Balanced adult head-to-body ratio (headScale = 0.88 in standing, synchronized across organs/fur/ears)
+ * - Tall, proud, level front & hind limbs (graceful feline S-curve hind leg, zero frog-crouch ugliness!)
+ * - Silky 6-segment Bezier tapered plush tail (zero kinks, zero raccoon rings!)
+ */
+
+const FELINE_POSES = {
+  standing: {
+    name: 'standing',
+    modeInt: 1,
+    headScale: 0.88,
+    head: { x: 0.0, y: 1.21, z: 0.70 },
+    bounds: { min: [-0.60, -0.04, -1.16], max: [0.60, 1.82, 1.20] },
+    headFocus: { x: 0.0, y: 1.22, z: 0.78, headY: 1.21, headZ: 0.70, headScale: 0.88, rx: 0.40, ry: 0.42, rz: 0.40, sx: 1.15, sy: 1.35, sz: 1.20 },
+    paws: {
+      front: { x: 0.126, z: 0.402, yaw: 0.04 },
+      hind:  { x: 0.136, z: -0.472, yaw: 0.05 }
+    },
+    camera: {
+      full:    { yaw: -0.92, pitch: 0.07, dist: 3.45, targetY: 0.78, targetZ: 0.02 },
+      profile: { yaw: -1.55, pitch: 0.03, dist: 3.25, targetY: 0.78, targetZ: 0.02 },
+      head:    { yaw: 0.22,  pitch: 0.05, dist: 1.75, targetY: 1.21, targetZ: 0.70 }
+    }
+  },
+  seated: {
+    name: 'seated',
+    modeInt: 0,
+    headScale: 0.94,
+    head: { x: 0.0, y: 1.48, z: 0.34 },
+    bounds: { min: [-0.82, -0.05, -0.72], max: [0.82, 2.15, 0.96] },
+    headFocus: { x: 0.0, y: 1.50, z: 0.44, headY: 1.48, headZ: 0.34, headScale: 0.94, rx: 0.42, ry: 0.44, rz: 0.42, sx: 1.15, sy: 1.45, sz: 1.25 },
+    paws: {
+      front: { x: 0.128, z: 0.412, yaw: 0.06 },
+      hind:  { x: 0.228, z: 0.195, yaw: 0.09 }
+    },
+    camera: {
+      full:    { yaw: -0.72, pitch: 0.12, dist: 3.10, targetY: 0.88, targetZ: 0.08 },
+      profile: { yaw: -1.52, pitch: 0.06, dist: 3.05, targetY: 0.85, targetZ: 0.05 },
+      head:    { yaw: 0.24,  pitch: 0.06, dist: 1.92, targetY: 1.48, targetZ: 0.34 }
+    }
+  }
+};
+
+const HEAD_OFFSET = { x: 0.0, y: 1.21, z: 0.70 };
+let ACTIVE_POSE = FELINE_POSES.standing;
+
+function getActiveFelinePose() {
+  return ACTIVE_POSE;
+}
+
+function setFelinePose(poseName = 'standing') {
+  ACTIVE_POSE = FELINE_POSES[poseName] || FELINE_POSES.standing;
+  HEAD_OFFSET.x = ACTIVE_POSE.head.x;
+  HEAD_OFFSET.y = ACTIVE_POSE.head.y;
+  HEAD_OFFSET.z = ACTIVE_POSE.head.z;
+  return ACTIVE_POSE;
+}
+
+// Smooth cubic-Bezier helper for the plush standing tail
+function evalTailBezier(t) {
+  const u = 1 - t;
+  const p0 = [0.00, 0.86, -0.60];
+  const p1 = [0.00, 0.92, -0.96];
+  const p2 = [0.02, 1.22, -1.04];
+  const p3 = [0.04, 1.52, -0.86];
+  return [
+    u*u*u*p0[0] + 3*u*u*t*p1[0] + 3*u*t*t*p2[0] + t*t*t*p3[0],
+    u*u*u*p0[1] + 3*u*u*t*p1[1] + 3*u*t*t*p2[1] + t*t*t*p3[1],
+    u*u*u*p0[2] + 3*u*u*t*p1[2] + 3*u*t*t*p2[2] + t*t*t*p3[2]
+  ];
+}
+
+function evalFelineBustSDF(x, y, z) {
+  const ax = Math.abs(x);
+  const hs = ACTIVE_POSE.headScale || 1.0;
+  const invS = 1.0 / hs;
+  const hx = (x - HEAD_OFFSET.x) * invS;
+  const hax = Math.abs(hx);
+  const hy = (y - HEAD_OFFSET.y) * invS;
+  const hz = (z - HEAD_OFFSET.z) * invS;
+
+  // === 1. REFINED DOMESTIC FELINE CRANIUM & FULL MID-FACE (Uniformly scaled by headScale!) ===
+  let dHead = SDF.ellipsoid(hx, hy, hz, 0.0, 0.04, -0.03, 0.32, 0.275, 0.335);
+  const midFace = SDF.ellipsoid(hax, hy, hz, 0.132, -0.074, 0.205, 0.132, 0.088, 0.132);
+  dHead = SDF.smin(dHead, midFace, 0.095);
+  const cheek = SDF.ellipsoid(hax, hy, hz, 0.195, -0.058, 0.105, 0.150, 0.135, 0.165);
+  dHead = SDF.smin(dHead, cheek, 0.110);
+  const brow = SDF.capsule(hax, hy, hz, 0.064, 0.108, 0.275, 0.178, 0.120, 0.205, 0.052);
+  dHead = SDF.smin(dHead, brow, 0.068);
+  const bridge = SDF.roundCone(hx, hy, hz, 0.0, 0.082, 0.242, 0.0, -0.026, 0.376, 0.064, 0.046);
+  dHead = SDF.smin(dHead, bridge, 0.062);
+
+  // === 2. COMPACT RETRACTED MUZZLE & SMOOTH TEARDROP CHIN ===
+  const wPad = SDF.ellipsoid(hax, hy, hz, 0.060, -0.082, 0.332, 0.065, 0.046, 0.064);
+  dHead = SDF.smin(dHead, wPad, 0.046);
+  const chin = SDF.ellipsoid(hx, hy, hz, 0.0, -0.134, 0.300, 0.058, 0.042, 0.064);
+  const throat = SDF.roundCone(hx, hy, hz, 0.0, -0.134, 0.275, 0.0, -0.175, 0.05, 0.074, 0.165);
+  dHead = SDF.smin(dHead, SDF.smin(chin, throat, 0.058), 0.056);
+
+  const phil = SDF.capsule(hx, hy, hz, 0.0, -0.050, 0.396, 0.0, -0.088, 0.386, 0.004);
+  dHead = SDF.ssub(dHead, phil, 0.008);
+
+  // === 3. TILTED ALMOND ORBITAL SOCKETS ===
+  const ox = hax - 0.124;
+  const oy = hy - 0.034;
+  const almondY = oy - ox * 0.21;
+  const cornerPinch = Math.max(0.55, 1.0 - Math.abs(ox) * 4.5);
+  const orbitCut = SDF.ellipsoid(ox, almondY / cornerPinch, hz - 0.266, 0.0, 0.0, 0.0, 0.068, 0.048, 0.064);
+  dHead = SDF.ssub(dHead, orbitCut, 0.018);
+
+  // === 4. NATURAL DOMESTIC CAT EARS ===
+  const earT = Math.max(0, Math.min(1, (hy - 0.18) / 0.30));
+  const earX = hax - earT * earT * 0.028;
+  const earZ = hz + earT * 0.022;
+  const earMain = SDF.roundCone(earX, hy, earZ, 0.175, 0.195, -0.02, 0.258, 0.472, 0.018, 0.132, 0.022);
+  const earOuter = SDF.roundCone(earX, hy, earZ, 0.238, 0.205, -0.038, 0.272, 0.395, 0.004, 0.076, 0.022);
+  let earShell = SDF.smin(earMain, earOuter, 0.048);
+  const earBack = SDF.ellipsoid(earX, hy, earZ, 0.235, 0.345, -0.155, 0.20, 0.22, 0.11);
+  earShell = SDF.ssub(earShell, earBack, 0.032);
+  const earConcha = SDF.roundCone(earX, hy, earZ, 0.188, 0.232, 0.084, 0.250, 0.432, 0.076, 0.090, 0.015);
+  earShell = SDF.ssub(earShell, earConcha, 0.024);
+  const antiTragus = SDF.capsule(hax, hy, hz, 0.228, 0.215, 0.045, 0.268, 0.285, 0.035, 0.017);
+  earShell = SDF.smin(earShell, antiTragus, 0.018);
+  const henryCrease = SDF.capsule(hax, hy, hz, 0.312, 0.245, 0.025, 0.318, 0.310, 0.020, 0.011);
+  earShell = SDF.ssub(earShell, henryCrease, 0.014);
+  dHead = SDF.smin(dHead, earShell, 0.064);
+
+  // Restore exact Euclidean distance scale
+  dHead *= hs;
+
+  // === 5. PARAMETRIC SKELETAL BODY ===
+  let dBody;
+  if (ACTIVE_POSE.name === 'standing') {
+    // --- PROUD, LEVEL, ATHLETIC STANDING ADULT DOMESTIC CAT ---
+    // Graceful arched neck flowing smoothly from deep chest into refined head
+    dBody = SDF.roundCone(x, y, z, 0.0, 1.12, 0.59, 0.0, 0.84, 0.38, 0.158, 0.222);
+    // Deep, balanced chest & ribcage
+    const chest = SDF.ellipsoid(x, y, z, 0.0, 0.77, 0.34, 0.232, 0.248, 0.285);
+    dBody = SDF.smin(dBody, chest, 0.12);
+    const scapula = SDF.capsule(ax, y, z, 0.126, 0.94, 0.30, 0.140, 0.78, 0.39, 0.088);
+    dBody = SDF.smin(dBody, scapula, 0.095);
+    // Level, athletic horizontal feline back (withers y=0.83 -> croup y=0.84, zero sag!)
+    const spine = SDF.roundCone(x, y, z, 0.0, 0.83, 0.28, 0.0, 0.84, -0.40, 0.230, 0.218);
+    dBody = SDF.smin(dBody, spine, 0.14);
+    // Soft ribcage belly tapering gently up toward waist
+    const belly = SDF.ellipsoid(x, y, z, 0.0, 0.72, 0.02, 0.214, 0.205, 0.33);
+    dBody = SDF.smin(dBody, belly, 0.13);
+    // Rounded, sculpted croup / pelvis
+    const rump = SDF.ellipsoid(x, y, z, 0.0, 0.83, -0.46, 0.226, 0.224, 0.242);
+    const glute = SDF.ellipsoid(ax, y, z, 0.120, 0.80, -0.47, 0.152, 0.184, 0.182);
+    dBody = SDF.smin(dBody, SDF.smin(rump, glute, 0.095), 0.12);
+
+    // FRONT LEGS (Tall, straight, graceful vertical alignment matching hind leg height!)
+    const upperArm = SDF.roundCone(ax, y, z, 0.140, 0.81, 0.39, 0.132, 0.51, 0.34, 0.100, 0.072);
+    const foreArm = SDF.roundCone(ax, y, z, 0.132, 0.51, 0.34, 0.126, 0.086, 0.388, 0.070, 0.052);
+    const frontPaw = SDF.ellipsoid(ax, y, z, 0.126, 0.048, 0.398, 0.050, 0.044, 0.056);
+    const dFrontLeg = SDF.smin(SDF.smin(upperArm, foreArm, 0.044), frontPaw, 0.028);
+    dBody = SDF.smin(dBody, upperArm, 0.078);
+    dBody = Math.min(dBody, dFrontLeg);
+
+    // HIND LEGS (Tall, proud, sculptural feline S-curve — NO MORE UGLY CROUCHED FROG-LEG!)
+    // Broad plush upper haunch -> gentle forward knee -> sleek diagonal calf -> crisp hock -> straight vertical metatarsus
+    const thigh = SDF.roundCone(ax, y, z, 0.145, 0.80, -0.44, 0.148, 0.54, -0.34, 0.146, 0.094);
+    const hamSweep = SDF.ellipsoid(ax, y, z, 0.140, 0.66, -0.46, 0.112, 0.165, 0.125);
+    const tibia = SDF.roundCone(ax, y, z, 0.148, 0.54, -0.34, 0.136, 0.295, -0.515, 0.090, 0.054);
+    const hockHeel = SDF.ellipsoid(ax, y, z, 0.136, 0.290, -0.528, 0.048, 0.054, 0.054);
+    const metatarsus = SDF.roundCone(ax, y, z, 0.136, 0.285, -0.512, 0.136, 0.086, -0.480, 0.052, 0.048);
+    const hindPaw = SDF.ellipsoid(ax, y, z, 0.136, 0.048, -0.470, 0.050, 0.044, 0.056);
+    let dHindLeg = SDF.smin(SDF.smin(thigh, hamSweep, 0.065), tibia, 0.052);
+    dHindLeg = SDF.smin(dHindLeg, hockHeel, 0.028);
+    dHindLeg = SDF.smin(dHindLeg, metatarsus, 0.034);
+    dHindLeg = SDF.smin(dHindLeg, hindPaw, 0.028);
+    dBody = SDF.smin(dBody, SDF.smin(thigh, hamSweep, 0.06), 0.088);
+    dBody = Math.min(dBody, dHindLeg);
+
+    // SILKY 6-SEGMENT CUBIC-BEZIER PLUSH TAIL (Zero segment kinks, graceful smooth taper!)
+    let dTail = 1e9;
+    const steps = 6;
+    let prev = evalTailBezier(0);
+    for (let i = 1; i <= steps; i++) {
+      const t0 = (i - 1) / steps;
+      const t1 = i / steps;
+      const cur = evalTailBezier(t1);
+      const r0 = 0.072 * (1 - t0 * 0.32);
+      const r1 = 0.072 * (1 - t1 * 0.32);
+      const seg = SDF.roundCone(x, y, z, prev[0], prev[1], prev[2], cur[0], cur[1], cur[2], r0, r1);
+      dTail = i === 1 ? seg : SDF.smin(dTail, seg, 0.055);
+      prev = cur;
+    }
+    dBody = SDF.smin(dBody, dTail, 0.075);
+  } else {
+    // --- SEATED DOMESTIC CAT ---
+    dBody = SDF.roundCone(x, y, z, 0.0, 1.36, 0.22, 0.0, 0.96, 0.20, 0.20, 0.26);
+    const chest = SDF.ellipsoid(x, y, z, 0.0, 0.86, 0.16, 0.31, 0.33, 0.31);
+    dBody = SDF.smin(dBody, chest, 0.14);
+    const shoulder = SDF.ellipsoid(ax, y, z, 0.20, 0.88, 0.14, 0.17, 0.20, 0.18);
+    dBody = SDF.smin(dBody, shoulder, 0.11);
+    const scapula = SDF.capsule(ax, y, z, 0.16, 1.04, 0.06, 0.21, 0.82, 0.20, 0.088);
+    dBody = SDF.smin(dBody, scapula, 0.09);
+
+    const backMid = SDF.roundCone(x, y, z, 0.0, 0.94, 0.04, 0.0, 0.46, -0.22, 0.245, 0.320);
+    dBody = SDF.smin(dBody, backMid, 0.15);
+    const rump = SDF.ellipsoid(x, y, z, 0.0, 0.27, -0.26, 0.335, 0.285, 0.325);
+    dBody = SDF.smin(dBody, rump, 0.14);
+    const glute = SDF.ellipsoid(ax, y, z, 0.165, 0.28, -0.265, 0.205, 0.235, 0.235);
+    dBody = SDF.smin(dBody, glute, 0.12);
+
+    const thigh = SDF.roundCone(ax, y, z, 0.182, 0.46, -0.28, 0.232, 0.485, 0.125, 0.172, 0.102);
+    const tibia = SDF.roundCone(ax, y, z, 0.232, 0.485, 0.125, 0.226, 0.115, -0.345, 0.098, 0.060);
+    const hockHeel = SDF.ellipsoid(ax, y, z, 0.226, 0.105, -0.358, 0.056, 0.062, 0.068);
+    const metatarsus = SDF.roundCone(ax, y, z, 0.226, 0.084, -0.340, 0.228, 0.066, 0.165, 0.060, 0.055);
+    let dLowerHind = SDF.smin(tibia, hockHeel, 0.028);
+    dLowerHind = SDF.smin(dLowerHind, metatarsus, 0.032);
+    const dHindLeg = SDF.smin(thigh, dLowerHind, 0.046);
+    dBody = SDF.smin(dBody, thigh, 0.092);
+    dBody = Math.min(dBody, dHindLeg);
+    const hindPaw = SDF.ellipsoid(ax, y, z, 0.228, 0.050, 0.180, 0.050, 0.044, 0.056);
+    dBody = SDF.smin(dBody, hindPaw, 0.024);
+
+    const upperArm = SDF.roundCone(ax, y, z, 0.185, 0.84, 0.27, 0.148, 0.46, 0.31, 0.112, 0.082);
+    const foreArm = SDF.roundCone(ax, y, z, 0.148, 0.46, 0.31, 0.128, 0.095, 0.39, 0.080, 0.058);
+    const frontPaw = SDF.ellipsoid(ax, y, z, 0.128, 0.050, 0.405, 0.052, 0.044, 0.056);
+    const dLowerFront = SDF.smin(foreArm, frontPaw, 0.030);
+    dBody = SDF.smin(dBody, upperArm, 0.055);
+    dBody = Math.min(dBody, dLowerFront);
+
+    const t1 = SDF.roundCone(x, y, z, 0.0, 0.15, -0.49, 0.36, 0.10, -0.52, 0.090, 0.082);
+    dBody = SDF.smin(dBody, t1, 0.065);
+    const t2 = SDF.roundCone(x, y, z, 0.36, 0.10, -0.52, 0.60, 0.09, -0.18, 0.082, 0.075);
+    const t3 = SDF.roundCone(x, y, z, 0.60, 0.09, -0.18, 0.58, 0.09, 0.22, 0.075, 0.066);
+    const t4 = SDF.roundCone(x, y, z, 0.58, 0.09, 0.22, 0.42, 0.115, 0.56, 0.066, 0.048);
+    const dTailOuter = SDF.smin(SDF.smin(t2, t3, 0.06), t4, 0.055);
+    dBody = Math.min(dBody, dTailOuter);
+  }
+
+  let d = SDF.smin(dHead, dBody, 0.10);
+  d = SDF.smax(d, -y, 0.025);
+  return d;
+}
+
+function getFelineGroomInfo(x, y, z, nx, ny, nz) {
+  const hs = ACTIVE_POSE.headScale || 1.0;
+  const invS = 1.0 / hs;
+  const ax = Math.abs(x) * invS;
+  const hy = (y - HEAD_OFFSET.y) * invS;
+  const hz = (z - HEAD_OFFSET.z) * invS;
+
+  if (y < 0.015 && ny < -0.5) return { density: 0, length: 0, weight: 0, zone: 'base' };
+
+  const eyeDist = Math.hypot((ax - 0.124) / 1.05, (hy - 0.036) / 0.78, (hz - 0.258) / 1.05);
+  if (eyeDist < 0.064) return { density: 0, length: 0, weight: 0, zone: 'eye' };
+
+  const noseDist = Math.hypot((x * invS) / 0.048, (hy + 0.034) / 0.030, (hz - 0.407) / 0.036);
+  if (noseDist < 1.0) return { density: 0, length: 0, weight: 0, zone: 'nose' };
+
+  if (hz > 0.28 && ax < 0.102) {
+    const omegaY = -0.114 - 0.010 * Math.sin(Math.min(1, ax / 0.088) * Math.PI);
+    const inMouthBand = Math.abs(hy - omegaY) < 0.022;
+    const inPhiltrum = ax < 0.016 && hy < -0.042 && hy > -0.125;
+    const inLowerLip = ax < 0.046 && hy < -0.106 && hy > -0.140 && hz > 0.31;
+    if (inMouthBand || inPhiltrum || inLowerLip) {
+      return { density: 0, length: 0, weight: 0, zone: 'mouth' };
+    }
+  }
+
+  if (hy > -0.24 && hz > -0.38) {
+    if (hy > 0.22 && ax > 0.15 && nz > 0.45) return { density: 0.0, length: 0.0, weight: 0.0, zone: 'ear_inner' };
+    if (hy > 0.22 && ax > 0.11) return { density: 1.0, length: 0.024, weight: 2.2, zone: 'ear_outer' };
+    if (hz > 0.26 && hy > -0.17 && hy < 0.10 && ax < 0.14) return { density: 1.0, length: 0.022, weight: 2.5, zone: 'muzzle' };
+    if (ax > 0.15 && hy > -0.18 && hy < 0.09 && hz > -0.05) return { density: 1.0, length: 0.054, weight: 2.6, zone: 'cheek' };
+    return { density: 1.0, length: 0.038, weight: 2.5, zone: 'crown' };
+  }
+
+  if (ACTIVE_POSE.name === 'standing') {
+    if (z < -0.58 && y > 0.72) return { density: 1.0, length: 0.072, weight: 1.45, zone: 'tail' };
+    if (y < 0.14) return { density: 0.95, length: 0.018, weight: 1.1, zone: 'paw' };
+    if (y < 0.56) return { density: 1.0, length: 0.030, weight: 1.0, zone: 'leg' };
+    if (z > 0.36 && y > 0.58 && y < 1.04 && Math.abs(x) < 0.22) return { density: 1.0, length: 0.058, weight: 1.4, zone: 'chest' };
+    return { density: 1.0, length: 0.046, weight: 1.0, zone: 'body' };
+  }
+
+  if ((x > 0.42 && y < 0.26) || (z < -0.38 && y < 0.26) || (x > 0.30 && z > 0.44 && y < 0.24)) return { density: 1.0, length: 0.066, weight: 1.35, zone: 'tail' };
+  if (y < 0.16 && z > 0.12 && x < 0.36) return { density: 0.95, length: 0.018, weight: 1.1, zone: 'paw' };
+  if (y < 0.72 && z > 0.18 && Math.abs(x) < 0.25) return { density: 1.0, length: 0.032, weight: 1.0, zone: 'leg' };
+  if (y > 0.62 && z > 0.16 && Math.abs(x) < 0.28) return { density: 1.0, length: 0.066, weight: 1.45, zone: 'chest' };
+  return { density: 1.0, length: 0.048, weight: 1.0, zone: 'body' };
+}
+
+
+/**
+ * rig/feline-rig.js
+ * V2.1 Pure-Code 27-Bone Articulated Feline Skeleton + Live Joint-Pressure Soft-Tissue Deformation.
+ * - Bone pivots aligned dead-center inside refined straighter limbs, scaled adult head/ears & smooth Bezier tail
+ * - Automatically computes live bend pressure at spine, neck, shoulders, elbows & knees for volume-preserving skin bulge!
+ */
+
+const BONE_DEFS = [
+  // 0: Root / Pelvis
+  { name: 'pelvis',       parent: -1, pos: [ 0.000, 0.83, -0.44], segA: [ 0.000, 0.83, -0.56], segB: [ 0.000, 0.83, -0.24], rad: 0.24, side: 0, region: 'pelvis' },
+  // 1: Lumbar (Lower Back)
+  { name: 'lumbar',       parent:  0, pos: [ 0.000, 0.83, -0.20], segA: [ 0.000, 0.83, -0.24], segB: [ 0.000, 0.83,  0.04], rad: 0.23, side: 0, region: 'torso' },
+  // 2: Thorax (Upper Back)
+  { name: 'thorax',       parent:  1, pos: [ 0.000, 0.83,  0.06], segA: [ 0.000, 0.83,  0.04], segB: [ 0.000, 0.82,  0.26], rad: 0.24, side: 0, region: 'torso' },
+  // 3: Chest / Shoulders
+  { name: 'chest',        parent:  2, pos: [ 0.000, 0.81,  0.32], segA: [ 0.000, 0.81,  0.24], segB: [ 0.000, 0.84,  0.45], rad: 0.25, side: 0, region: 'chest' },
+  // 4: Neck Lower
+  { name: 'neckLower',    parent:  3, pos: [ 0.000, 0.90,  0.46], segA: [ 0.000, 0.86,  0.42], segB: [ 0.000, 1.04,  0.56], rad: 0.19, side: 0, region: 'neck' },
+  // 5: Neck Upper
+  { name: 'neckUpper',    parent:  4, pos: [ 0.000, 1.06,  0.58], segA: [ 0.000, 1.02,  0.55], segB: [ 0.000, 1.16,  0.65], rad: 0.17, side: 0, region: 'neck' },
+  // 6: Head (exact standing HEAD_OFFSET: 0, 1.21, 0.70, headScale = 0.88)
+  { name: 'head',         parent:  5, pos: [ 0.000, 1.21,  0.70], segA: [ 0.000, 1.21,  0.70], segB: [ 0.000, 1.24,  0.86], rad: 0.32, side: 0, region: 'head' },
+  // 7-8: Articulated Ear Roots (scaled cleanly to 0.88 head!)
+  { name: 'earL',         parent:  6, pos: [-0.176, 1.39,  0.69], segA: [-0.176, 1.39,  0.69], segB: [-0.227, 1.62,  0.72], rad: 0.115, side: -1, region: 'ear' },
+  { name: 'earR',         parent:  6, pos: [ 0.176, 1.39,  0.69], segA: [ 0.176, 1.39,  0.69], segB: [ 0.227, 1.62,  0.72], rad: 0.115, side:  1, region: 'ear' },
+
+  // 9-12: 4-Bone Smooth Bezier Tail Chain
+  { name: 'tail1',        parent:  0, pos: [ 0.000, 0.86, -0.60], segA: [ 0.000, 0.86, -0.60], segB: [ 0.003, 0.94, -0.82], rad: 0.11, side: 0, region: 'tail' },
+  { name: 'tail2',        parent:  9, pos: [ 0.003, 0.94, -0.82], segA: [ 0.003, 0.94, -0.82], segB: [ 0.012, 1.12, -0.94], rad: 0.11, side: 0, region: 'tail' },
+  { name: 'tail3',        parent: 10, pos: [ 0.012, 1.12, -0.94], segA: [ 0.012, 1.12, -0.94], segB: [ 0.026, 1.33, -0.94], rad: 0.11, side: 0, region: 'tail' },
+  { name: 'tail4',        parent: 11, pos: [ 0.026, 1.33, -0.94], segA: [ 0.026, 1.33, -0.94], segB: [ 0.040, 1.52, -0.86], rad: 0.11, side: 0, region: 'tail' },
+
+  // 13-15: Left Front Leg (-X) — aligned to refined tall straight forelimb!
+  { name: 'frontL_upper', parent:  3, pos: [-0.140, 0.81,  0.39], segA: [-0.140, 0.81,  0.39], segB: [-0.132, 0.51,  0.34], rad: 0.125, side: -1, region: 'frontLeg' },
+  { name: 'frontL_lower', parent: 13, pos: [-0.132, 0.51,  0.34], segA: [-0.132, 0.51,  0.34], segB: [-0.126, 0.12,  0.385],rad: 0.095, side: -1, region: 'frontLeg' },
+  { name: 'frontL_wrist', parent: 14, pos: [-0.126, 0.12,  0.385],segA: [-0.126, 0.12,  0.385],segB: [-0.126, 0.04,  0.415],rad: 0.075, side: -1, region: 'frontLeg' },
+
+  // 16-18: Right Front Leg (+X)
+  { name: 'frontR_upper', parent:  3, pos: [ 0.140, 0.81,  0.39], segA: [ 0.140, 0.81,  0.39], segB: [ 0.132, 0.51,  0.34], rad: 0.125, side:  1, region: 'frontLeg' },
+  { name: 'frontR_lower', parent: 16, pos: [ 0.132, 0.51,  0.34], segA: [ 0.132, 0.51,  0.34], segB: [ 0.126, 0.12,  0.385],rad: 0.095, side:  1, region: 'frontLeg' },
+  { name: 'frontR_wrist', parent: 17, pos: [ 0.126, 0.12,  0.385],segA: [ 0.126, 0.12,  0.385],segB: [ 0.126, 0.04,  0.415],rad: 0.075, side:  1, region: 'frontLeg' },
+
+  // 19-22: Left Hind Leg (-X) — aligned to refined proud graceful S-curve hindlimb!
+  { name: 'hindL_thigh',  parent:  0, pos: [-0.145, 0.80, -0.44], segA: [-0.145, 0.80, -0.44], segB: [-0.148, 0.54, -0.34], rad: 0.155, side: -1, region: 'hindLeg' },
+  { name: 'hindL_shin',   parent: 19, pos: [-0.148, 0.54, -0.34], segA: [-0.148, 0.54, -0.34], segB: [-0.136, 0.295,-0.515],rad: 0.115, side: -1, region: 'hindLeg' },
+  { name: 'hindL_hock',   parent: 20, pos: [-0.136, 0.295,-0.515],segA: [-0.136, 0.295,-0.515],segB: [-0.136, 0.11, -0.482],rad: 0.095, side: -1, region: 'hindLeg' },
+  { name: 'hindL_ankle',  parent: 21, pos: [-0.136, 0.11, -0.482],segA: [-0.136, 0.11, -0.482],segB: [-0.136, 0.04, -0.460],rad: 0.075, side: -1, region: 'hindLeg' },
+
+  // 23-26: Right Hind Leg (+X)
+  { name: 'hindR_thigh',  parent:  0, pos: [ 0.145, 0.80, -0.44], segA: [ 0.145, 0.80, -0.44], segB: [ 0.148, 0.54, -0.34], rad: 0.155, side:  1, region: 'hindLeg' },
+  { name: 'hindR_shin',   parent: 23, pos: [ 0.148, 0.54, -0.34], segA: [ 0.148, 0.54, -0.34], segB: [ 0.136, 0.295,-0.515],rad: 0.115, side:  1, region: 'hindLeg' },
+  { name: 'hindR_hock',   parent: 24, pos: [ 0.136, 0.295,-0.515],segA: [ 0.136, 0.295,-0.515],segB: [ 0.136, 0.11, -0.482],rad: 0.095, side:  1, region: 'hindLeg' },
+  { name: 'hindR_ankle',  parent: 25, pos: [ 0.136, 0.11, -0.482],segA: [ 0.136, 0.11, -0.482],segB: [ 0.136, 0.04, -0.460],rad: 0.075, side:  1, region: 'hindLeg' }
+];
+
+const BONE_COUNT = BONE_DEFS.length; // 27
+
+function distToSegment(px, py, pz, a, b) {
+  const vx = b[0] - a[0], vy = b[1] - a[1], vz = b[2] - a[2];
+  const wx = px - a[0], wy = py - a[1], wz = pz - a[2];
+  const c1 = wx * vx + wy * vy + wz * vz;
+  if (c1 <= 0) return Math.hypot(wx, wy, wz);
+  const c2 = vx * vx + vy * vy + vz * vz;
+  if (c2 <= c1) return Math.hypot(px - b[0], py - b[1], pz - b[2]);
+  const t = c1 / c2;
+  return Math.hypot(px - (a[0] + t * vx), py - (a[1] + t * vy), pz - (a[2] + t * vz));
+}
+
+function computeFelineSkinWeights(px, py, pz, outIdx, outW, offset4) {
+  const hs = 0.88;
+  const hy = (py - 1.21) / hs;
+  const hz = (pz - 0.70) / hs;
+  const ax = Math.abs(px) / hs;
+
+  // 1. Articulated Ears (earL=7, earR=8)
+  if (hy > 0.19 && ax > 0.12 && hz > -0.22 && hz < 0.18) {
+    const earBone = px < 0 ? 7 : 8;
+    const earW = Math.max(0, Math.min(1, (hy - 0.19) / 0.10));
+    outIdx[offset4] = earBone; outW[offset4] = earW;
+    outIdx[offset4 + 1] = 6;   outW[offset4 + 1] = 1.0 - earW;
+    outIdx[offset4 + 2] = 0;   outW[offset4 + 2] = 0;
+    outIdx[offset4 + 3] = 0;   outW[offset4 + 3] = 0;
+    return;
+  }
+
+  // 2. Cranium & face -> head (6) with smooth neckUpper (5) throat transition
+  if (hy > -0.14 && hz > -0.34) {
+    const neckBlend = hy < -0.02 ? Math.max(0, Math.min(1, (-0.02 - hy) / 0.14)) * 0.45 : 0.0;
+    outIdx[offset4] = 6; outW[offset4] = 1.0 - neckBlend;
+    outIdx[offset4 + 1] = 5; outW[offset4 + 1] = neckBlend;
+    outIdx[offset4 + 2] = 4; outW[offset4 + 2] = 0;
+    outIdx[offset4 + 3] = 0; outW[offset4 + 3] = 0;
+    return;
+  }
+
+  let i0 = 0, i1 = 0, i2 = 0, i3 = 0;
+  let w0 = 0, w1 = 0, w2 = 0, w3 = 0;
+
+  for (let b = 0; b < BONE_COUNT; b++) {
+    const def = BONE_DEFS[b];
+    if (def.region === 'ear') continue;
+    if (def.side === -1 && px > 0.015) continue;
+    if (def.side ===  1 && px < -0.015) continue;
+    if (def.region === 'tail' && (pz > -0.52 || py < 0.68)) continue;
+    if (def.region === 'frontLeg' && (pz < 0.08 || py > 0.90)) continue;
+    if (def.region === 'hindLeg' && (pz > -0.12 || py > 0.90)) continue;
+    if (def.region === 'head' && (hy < -0.26 || hz < -0.40)) continue;
+    if ((def.region === 'torso' || def.region === 'chest' || def.region === 'pelvis') && py < 0.48) continue;
+
+    const d = distToSegment(px, py, pz, def.segA, def.segB);
+    const sigma = def.rad * 0.58;
+    let w = Math.exp(-(d * d) / (2.0 * sigma * sigma));
+
+    if ((def.region === 'frontLeg' || def.region === 'hindLeg') && py < 0.58) w *= 4.8;
+    if (def.region === 'tail' && pz < -0.60) w *= 5.2;
+
+    if (w > w0) {
+      i3 = i2; w3 = w2; i2 = i1; w2 = w1; i1 = i0; w1 = w0; i0 = b; w0 = w;
+    } else if (w > w1) {
+      i3 = i2; w3 = w2; i2 = i1; w2 = w1; i1 = b; w1 = w;
+    } else if (w > w2) {
+      i3 = i2; w3 = w2; i2 = b; w2 = w;
+    } else if (w > w3) {
+      i3 = b; w3 = w;
+    }
+  }
+
+  const sum = w0 + w1 + w2 + w3;
+  if (sum < 1e-6) {
+    outIdx[offset4] = 0; outW[offset4] = 1;
+    outIdx[offset4 + 1] = 0; outW[offset4 + 1] = 0;
+    outIdx[offset4 + 2] = 0; outW[offset4 + 2] = 0;
+    outIdx[offset4 + 3] = 0; outW[offset4 + 3] = 0;
+    return;
+  }
+  const inv = 1.0 / sum;
+  outIdx[offset4] = i0; outW[offset4] = w0 * inv;
+  outIdx[offset4 + 1] = i1; outW[offset4 + 1] = w1 * inv;
+  outIdx[offset4 + 2] = i2; outW[offset4 + 2] = w2 * inv;
+  outIdx[offset4 + 3] = i3; outW[offset4 + 3] = w3 * inv;
+}
+
+function attachSkinAttributesToGeometry(geo) {
+  const pos = geo.attributes.position;
+  const count = pos.count;
+  const idx = new Float32Array(count * 4);
+  const wgt = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    computeFelineSkinWeights(pos.getX(i), pos.getY(i), pos.getZ(i), idx, wgt, i * 4);
+  }
+  geo.setAttribute('aSkinIndex', new THREE.BufferAttribute(idx, 4));
+  geo.setAttribute('aSkinWeight', new THREE.BufferAttribute(wgt, 4));
+}
+
+const RIG_ACTION_PRESETS = {
+  neutral: {
+    headPitch: 0, headYaw: 0, headRoll: 0, earPin: 0,
+    spineArch: 0, leftPawLift: 0, rightPawLift: 0, wristFlex: 0,
+    crouch: 0, tailWag: 0, tailLift: 0
+  },
+  wave: {
+    headPitch: -0.08, headYaw: 0.22, headRoll: 0.26, earPin: 0,
+    spineArch: 0.12, leftPawLift: 0.90, rightPawLift: 0.0, wristFlex: 0.65,
+    crouch: 0.08, tailWag: 0.35, tailLift: 0.20
+  },
+  stretch: {
+    headPitch: -0.32, headYaw: 0.0, headRoll: 0.0, earPin: 0.15,
+    spineArch: -0.58, leftPawLift: 0.36, rightPawLift: 0.36, wristFlex: 0.15,
+    crouch: -0.08, tailWag: 0.0, tailLift: 0.45
+  },
+  pounce: {
+    headPitch: -0.22, headYaw: 0.0, headRoll: 0.0, earPin: 0.55,
+    spineArch: -0.24, leftPawLift: 0.12, rightPawLift: 0.12, wristFlex: 0.0,
+    crouch: 0.72, tailWag: -0.42, tailLift: -0.55
+  }
+};
+
+function createFelineRig() {
+  const rigRoot = new THREE.Group();
+  const bones = [];
+  const restWorldPositions = [];
+  const invBindMatrices = [];
+  const boneMatrices = [];
+  // Live soft-tissue compression pressure vectors passed to BOTH skin & 160K fur shaders!
+  // [0]: (spineFlex, leftElbowBend, rightElbowBend, hindKneeBend)
+  // [1]: (neckBend,  leftShoulderLift, rightShoulderLift, crouchPressure)
+  const jointPressure = [new THREE.Vector4(0, 0, 0, 0), new THREE.Vector4(0, 0, 0, 0)];
+
+  for (let i = 0; i < BONE_COUNT; i++) {
+    const def = BONE_DEFS[i];
+    const bone = new THREE.Bone();
+    bone.name = def.name;
+    const wp = new THREE.Vector3(def.pos[0], def.pos[1], def.pos[2]);
+    restWorldPositions.push(wp);
+    if (def.parent === -1) {
+      bone.position.copy(wp);
+      rigRoot.add(bone);
+    } else {
+      const parentPos = restWorldPositions[def.parent];
+      bone.position.copy(wp).sub(parentPos);
+      bones[def.parent].add(bone);
+    }
+    bones.push(bone);
+    boneMatrices.push(new THREE.Matrix4());
+  }
+
+  rigRoot.updateMatrixWorld(true);
+  for (let i = 0; i < BONE_COUNT; i++) {
+    invBindMatrices.push(bones[i].matrixWorld.clone().invert());
+  }
+
+  const visGroup = new THREE.Group();
+  visGroup.visible = false;
+  const jointMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, depthTest: false, transparent: true, opacity: 0.94 });
+  const boneMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, depthTest: false, transparent: true, opacity: 0.92 });
+  const jointGeo = new THREE.SphereGeometry(0.019, 10, 8);
+  const jointMeshes = [];
+  const lineGeo = new THREE.BufferGeometry();
+  const linePos = new Float32Array((BONE_COUNT - 1) * 2 * 3);
+  lineGeo.setAttribute('position', new THREE.BufferAttribute(linePos, 3));
+  const boneLines = new THREE.LineSegments(lineGeo, boneMat);
+  boneLines.renderOrder = 999;
+  visGroup.add(boneLines);
+  for (let i = 0; i < BONE_COUNT; i++) {
+    const jm = new THREE.Mesh(jointGeo, jointMat);
+    jm.renderOrder = 1000;
+    visGroup.add(jm);
+    jointMeshes.push(jm);
+  }
+
+  const tmpPos = new THREE.Vector3();
+  const tmpParent = new THREE.Vector3();
+
+  function resetPose() {
+    bones[0].position.set(0, 0.83, -0.44);
+    for (let i = 0; i < BONE_COUNT; i++) {
+      bones[i].rotation.set(0, 0, 0);
+    }
+  }
+
+  function updateMatrices() {
+    rigRoot.updateMatrixWorld(true);
+    for (let i = 0; i < BONE_COUNT; i++) {
+      boneMatrices[i].multiplyMatrices(bones[i].matrixWorld, invBindMatrices[i]);
+    }
+
+    // Automatically compute real-time joint compression pressure from live bone angles!
+    const spineFlex = Math.min(1.5, Math.abs(bones[1].rotation.x) + Math.abs(bones[2].rotation.x));
+    const lElbow    = Math.min(1.5, Math.abs(bones[14].rotation.x));
+    const rElbow    = Math.min(1.5, Math.abs(bones[17].rotation.x));
+    const hindBend  = Math.min(1.5, (Math.abs(bones[20].rotation.x) + Math.abs(bones[24].rotation.x)) * 0.5);
+    const neckBend  = Math.min(1.5, Math.abs(bones[4].rotation.x) + Math.abs(bones[5].rotation.x) + Math.abs(bones[5].rotation.y) * 0.5);
+    const lShLift   = Math.min(1.5, Math.abs(bones[13].rotation.x) + Math.abs(bones[13].rotation.z));
+    const rShLift   = Math.min(1.5, Math.abs(bones[16].rotation.x) + Math.abs(bones[16].rotation.z));
+    const crouchP   = Math.min(1.5, Math.max(0, (0.83 - bones[0].position.y) * 4.2));
+    jointPressure[0].set(spineFlex, lElbow, rElbow, hindBend);
+    jointPressure[1].set(neckBend, lShLift, rShLift, crouchP);
+
+    if (visGroup.visible) {
+      let li = 0;
+      for (let i = 0; i < BONE_COUNT; i++) {
+        bones[i].getWorldPosition(tmpPos);
+        jointMeshes[i].position.copy(tmpPos);
+        const p = BONE_DEFS[i].parent;
+        if (p !== -1) {
+          bones[p].getWorldPosition(tmpParent);
+          linePos[li++] = tmpParent.x; linePos[li++] = tmpParent.y; linePos[li++] = tmpParent.z;
+          linePos[li++] = tmpPos.x;    linePos[li++] = tmpPos.y;    linePos[li++] = tmpPos.z;
+        }
+      }
+      lineGeo.attributes.position.needsUpdate = true;
+    }
+  }
+
+  function applyParams(p) {
+    resetPose();
+
+    const crouch = Math.max(-0.2, Math.min(1.0, p.crouch || 0));
+    const arch = p.spineArch || 0;
+    const stretchDrop = arch < -0.15 ? (-arch - 0.15) * 0.24 : 0;
+
+    bones[0].position.set(0, 0.83 - Math.max(0, crouch) * 0.24, -0.44);
+    bones[0].rotation.x = crouch * 0.16 - arch * 0.20;
+
+    bones[1].rotation.x = arch * 0.26;
+    bones[2].rotation.x = arch * 0.24;
+    bones[3].rotation.x = arch * 0.26 + stretchDrop * 0.85;
+
+    const hPitch = p.headPitch || 0;
+    const hYaw = p.headYaw || 0;
+    const hRoll = p.headRoll || 0;
+    bones[4].rotation.set(hPitch * 0.24 - arch * 0.28 - crouch * 0.15, hYaw * 0.25, hRoll * 0.12);
+    bones[5].rotation.set(hPitch * 0.28, hYaw * 0.30, hRoll * 0.18);
+    bones[6].rotation.set(hPitch * 0.48, hYaw * 0.45, hRoll * 0.70);
+
+    const earPin = p.earPin || 0;
+    bones[7].rotation.set(-earPin * 0.55, -earPin * 0.25, earPin * 0.35);
+    bones[8].rotation.set(-earPin * 0.55,  earPin * 0.25, -earPin * 0.35);
+
+    const tWag = p.tailWag || 0;
+    const tLift = p.tailLift || 0;
+    bones[9].rotation.set(-tLift * 0.48, tWag * 0.36, -tWag * 0.18);
+    bones[10].rotation.set(-tLift * 0.34, tWag * 0.44, -tWag * 0.20);
+    bones[11].rotation.set(-tLift * 0.26, tWag * 0.42, -tWag * 0.18);
+    bones[12].rotation.set(-tLift * 0.20, tWag * 0.36, -tWag * 0.14);
+
+    const lLift = p.leftPawLift || 0;
+    const rLift = p.rightPawLift || 0;
+    const wFlex = p.wristFlex || 0;
+    const fCrouch = Math.max(0, crouch);
+
+    bones[13].rotation.set(-lLift * 1.42 - fCrouch * 0.44 - stretchDrop * 1.15, 0, lLift * 0.18);
+    bones[14].rotation.x = lLift * 0.36 + fCrouch * 0.76 + stretchDrop * 0.40;
+    bones[15].rotation.x = lLift * 0.52 + wFlex * 0.85;
+
+    bones[16].rotation.set(-rLift * 1.42 - fCrouch * 0.44 - stretchDrop * 1.15, 0, -rLift * 0.18);
+    bones[17].rotation.x = rLift * 0.36 + fCrouch * 0.76 + stretchDrop * 0.40;
+    bones[18].rotation.x = rLift * 0.52 + wFlex * 0.85;
+
+    const hThigh = -fCrouch * 0.62 + arch * 0.15;
+    const hShin  =  fCrouch * 1.00;
+    const hHock  = -fCrouch * 0.50;
+    const hAnkle =  fCrouch * 0.12;
+    bones[19].rotation.x = hThigh;
+    bones[20].rotation.x = hShin;
+    bones[21].rotation.x = hHock;
+    bones[22].rotation.x = hAnkle;
+
+    bones[23].rotation.x = hThigh;
+    bones[24].rotation.x = hShin;
+    bones[25].rotation.x = hHock;
+    bones[26].rotation.x = hAnkle;
+
+    updateMatrices();
+  }
+
+  function attachToBone(obj, boneIndex, worldPos) {
+    const bp = restWorldPositions[boneIndex];
+    obj.position.set(worldPos[0] - bp.x, worldPos[1] - bp.y, worldPos[2] - bp.z);
+    bones[boneIndex].add(obj);
+  }
+
+  updateMatrices();
+
+  return {
+    rigRoot,
+    bones,
+    boneMatrices,
+    jointPressure,
+    visGroup,
+    restWorldPositions,
+    resetPose,
+    applyParams,
+    updateMatrices,
+    attachToBone
+  };
+}
+
+
+/**
+ * rig/feline-motion.js
+ * Pure-Code Biomechanical Motion Synthesizer for the 27-Bone Feline Skeleton:
+ * - 'walk':  Authentic 4-beat lateral feline catwalk (LH -> LF -> RH -> RF) with wrist flop & spine sway
+ * - 'run':   Rotary feline gallop with dynamic lumbar/thorax spine spring, ear pin & horizontal rudder tail
+ * - 'lick':  Adorable paw-licking / grooming cycle (adducted lifted left paw + curved wrist + bowed head + pink tongue!)
+ */
+
+function evalFrontWalkLeg(phase, upperBone, lowerBone, wristBone) {
+  const s = Math.sin(phase);
+  const c = Math.cos(phase);
+  const swing = Math.max(0, c); // >0 while paw is lifted & swinging forward
+  // Shoulder swings forward (-X) and pushes back (+X)
+  upperBone.rotation.x = -s * 0.42 - swing * 0.14;
+  // Elbow bends cleanly during swing lift, straightens on stance
+  lowerBone.rotation.x = swing * 0.68 + Math.max(0, -s) * 0.12;
+  // Graceful feline wrist flop during mid-swing, flat on ground during stance
+  wristBone.rotation.x = swing * 0.62 - Math.max(0, s) * 0.16;
+}
+
+function evalHindWalkLeg(phase, thighBone, shinBone, hockBone, ankleBone) {
+  const s = Math.sin(phase);
+  const c = Math.cos(phase);
+  const swing = Math.max(0, c);
+  thighBone.rotation.x = -s * 0.38 - swing * 0.16;
+  shinBone.rotation.x  =  swing * 0.56 - Math.max(0, -s) * 0.14;
+  hockBone.rotation.x  = -swing * 0.38 + Math.max(0, -s) * 0.20;
+  ankleBone.rotation.x =  swing * 0.25;
+}
+
+function evalFrontGallopLeg(phase, upperBone, lowerBone, wristBone) {
+  const s = Math.sin(phase);
+  const c = Math.cos(phase);
+  const reach = Math.max(0, s);
+  const tuck  = Math.max(0, c);
+  upperBone.rotation.x = -s * 0.88 - tuck * 0.22;
+  lowerBone.rotation.x =  tuck * 1.15 - reach * 0.18;
+  wristBone.rotation.x =  tuck * 0.85 - reach * 0.22;
+}
+
+function evalHindGallopLeg(phase, thighBone, shinBone, hockBone, ankleBone) {
+  const s = Math.sin(phase);
+  const c = Math.cos(phase);
+  const drive = Math.max(0, -s);
+  const gather = Math.max(0, s);
+  thighBone.rotation.x = -gather * 0.82 + drive * 0.62;
+  shinBone.rotation.x  =  gather * 0.85 - drive * 0.48;
+  hockBone.rotation.x  = -gather * 0.45 + drive * 0.52;
+  ankleBone.rotation.x =  Math.max(0, c) * 0.42;
+}
+
+/**
+ * Evaluate biomechanical motion onto the 27-bone rig at time `t` (seconds).
+ * Returns `{ tongueOut: 0..1 }` for optional grooming tongue animation.
+ */
+function evaluateFelineMotion(rig, mode, t) {
+  const b = rig.bones;
+  rig.resetPose();
+  let tongueOut = 0.0;
+
+  if (mode === 'walk') {
+    const w = t * 4.4; // smooth relaxed catwalk cadence
+    const pLH = w;
+    const pLF = w + Math.PI * 0.5;
+    const pRH = w + Math.PI;
+    const pRF = w + Math.PI * 1.5;
+
+    // Subtle vertical gait bob + slight pelvic roll & yaw
+    b[0].position.y = 0.83 + Math.sin(w * 2.0) * 0.022;
+    b[0].position.x = Math.sin(w) * 0.018;
+    b[0].rotation.set(Math.cos(w * 2.0) * 0.03, Math.sin(w) * 0.055, Math.cos(w) * 0.035);
+
+    // Fluid horizontal spine S-sway
+    b[1].rotation.set(Math.sin(w * 2.0) * 0.025, -Math.sin(w + 0.4) * 0.07, 0);
+    b[2].rotation.set(-Math.sin(w * 2.0) * 0.025, Math.sin(w + 0.4) * 0.07, 0);
+    b[3].rotation.set(0.02, -Math.sin(w) * 0.04, -Math.cos(w) * 0.025);
+
+    // Calm stabilized feline head & relaxed attentive ears
+    b[4].rotation.set(-0.04 + Math.cos(w * 2.0) * 0.025, 0, 0);
+    b[5].rotation.set(-0.03, Math.sin(w) * 0.03, 0);
+    b[6].rotation.set(0.05 - Math.cos(w * 2.0) * 0.02, -Math.sin(w) * 0.04, 0);
+    b[7].rotation.set(-0.04, 0, 0.04 + Math.sin(w * 0.5) * 0.04);
+    b[8].rotation.set(-0.04, 0, -0.04 - Math.sin(w * 0.5) * 0.04);
+
+    // 4-Beat Lateral Legs
+    evalFrontWalkLeg(pLF, b[13], b[14], b[15]);
+    evalFrontWalkLeg(pRF, b[16], b[17], b[18]);
+    evalHindWalkLeg(pLH, b[19], b[20], b[21], b[22]);
+    evalHindWalkLeg(pRH, b[23], b[24], b[25], b[26]);
+
+    // Silky traveling-wave upright tail
+    b[9].rotation.set(0.18, Math.sin(w) * 0.16, -Math.sin(w) * 0.08);
+    b[10].rotation.set(0.10, Math.sin(w - 0.7) * 0.22, -Math.sin(w - 0.7) * 0.10);
+    b[11].rotation.set(0.06, Math.sin(w - 1.4) * 0.26, -Math.sin(w - 1.4) * 0.12);
+    b[12].rotation.set(0.04, Math.sin(w - 2.1) * 0.24, -Math.sin(w - 2.1) * 0.10);
+  } else if (mode === 'run') {
+    const w = t * 9.5; // athletic feline rotary gallop
+    const spineFlex = Math.sin(w); // +1 gathered/arched, -1 extended/airborne
+
+    // Dynamic vertical leap + forward/back pitch
+    b[0].position.y = 0.87 - Math.cos(w) * 0.11;
+    b[0].rotation.set(-spineFlex * 0.22, 0, 0);
+
+    // Powerful feline spring-loaded lumbar & thorax flexion/extension
+    b[1].rotation.x = spineFlex * 0.34;
+    b[2].rotation.x = spineFlex * 0.30;
+    b[3].rotation.x = spineFlex * 0.18;
+
+    // Stabilized forward-focused hunting gaze + sleek pinned-back ears
+    b[4].rotation.x = -spineFlex * 0.26 + 0.14;
+    b[5].rotation.x = -spineFlex * 0.18 + 0.10;
+    b[6].rotation.x = -spineFlex * 0.12 - 0.16;
+    b[7].rotation.set(-0.42, -0.18, 0.24);
+    b[8].rotation.set(-0.42,  0.18, -0.24);
+
+    // Rotary gallop leg phases (front pair lead-lag, hind pair opposite)
+    evalFrontGallopLeg(w + 0.2, b[13], b[14], b[15]);
+    evalFrontGallopLeg(w + 0.8, b[16], b[17], b[18]);
+    evalHindGallopLeg(w + Math.PI + 0.1, b[19], b[20], b[21], b[22]);
+    evalHindGallopLeg(w + Math.PI + 0.7, b[23], b[24], b[25], b[26]);
+
+    // Horizontal streaming balance tail
+    b[9].rotation.set(0.88 + spineFlex * 0.14, 0, 0);
+    b[10].rotation.set(0.26 + Math.sin(w - 0.6) * 0.12, Math.sin(w * 0.5) * 0.08, 0);
+    b[11].rotation.set(-0.18 + Math.sin(w - 1.2) * 0.14, Math.sin(w * 0.5 - 0.6) * 0.10, 0);
+    b[12].rotation.set(-0.22 + Math.sin(w - 1.8) * 0.16, 0, 0);
+  } else if (mode === 'lick') {
+    const w = t * 4.2;
+    const lickWave = Math.pow(Math.max(0, Math.sin(w)), 1.6); // smooth rhythmic lick stroke!
+    tongueOut = lickWave;
+
+    // Cozy balanced grooming stance: pelvis slightly lowered, chest held upright!
+    b[0].position.set(0.025, 0.76, -0.44);
+    b[0].rotation.set(-0.16, -0.04, -0.03);
+
+    // Subtle proud upright curve through lumbar & thorax
+    b[1].rotation.set(-0.06, 0.03, 0);
+    b[2].rotation.set(0.04, 0.04, 0);
+    b[3].rotation.set(0.06, 0.05, 0.03);
+
+    // Neck & head bow gently (~25 deg) and turn slightly toward the raised left paw, bobbing with each lick!
+    b[4].rotation.set(0.15 + lickWave * 0.04, 0.12, 0.04);
+    b[5].rotation.set(0.18 + lickWave * 0.05, 0.14, 0.05);
+    b[6].rotation.set(0.22 + lickWave * 0.14, 0.16, 0.16 - lickWave * 0.04);
+
+    // Relaxed cozy ears slightly tilted
+    b[7].rotation.set(-0.06, 0, 0.12);
+    b[8].rotation.set(-0.06, 0, -0.12);
+
+    // LEFT FRONT LEG: Lifted HIGH & adducted INWARD with flexed elbow & curled wrist right in front of mouth!
+    b[13].rotation.set(-1.42 - lickWave * 0.05, -0.22, 0.32);
+    b[14].rotation.set(-0.28 + lickWave * 0.09, 0.0, 0.10);
+    b[15].rotation.set(0.52 + lickWave * 0.10, 0.0, 0.22);
+
+    // RIGHT FRONT LEG: Planted steadily on ground supporting body weight
+    b[16].rotation.set(-0.20, 0, -0.04);
+    b[17].rotation.set(0.36, 0, 0);
+    b[18].rotation.set(-0.16, 0, 0);
+
+    // HIND LEGS: Cozy slightly crouched stance
+    const hT = -0.34, hS = 0.56, hH = -0.28, hA = 0.06;
+    b[19].rotation.x = hT; b[20].rotation.x = hS; b[21].rotation.x = hH; b[22].rotation.x = hA;
+    b[23].rotation.x = hT; b[24].rotation.x = hS; b[25].rotation.x = hH; b[26].rotation.x = hA;
+
+    // Lazy content tail tip swish
+    const sw = Math.sin(t * 1.9);
+    b[9].rotation.set(0.32, sw * 0.12, 0);
+    b[10].rotation.set(0.18, sw * 0.18, -sw * 0.08);
+    b[11].rotation.set(0.10, sw * 0.26, -sw * 0.12);
+    b[12].rotation.set(0.06, sw * 0.32, -sw * 0.14);
+  }
+
+  rig.updateMatrices();
+  return { tongueOut };
+}
+
+
+/**
+ * organs/feline-organs.js
+ * V0.5 Photo-Matched Organs:
+ * - Compact recessed dual-layer eyes nested cleanly inside the smooth orbital sockets
+ * - Thin natural dark palpebral eye-rim hugging the cornea cleanly (zero protruding eyelid caps!)
+ * - Compact wet cobblestone pink-terracotta rhinarium with TRUE CONCAVE carved comma nostrils
+ * - Whiskers & soft inner-ear furnishings aligned to verified V0.5 head geometry
+ */
+
+function createIrisTexture(pupilWidth = 0.24, hueMode = 'amber') {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size; c.height = size;
+  const ctx = c.getContext('2d');
+  const cx = size / 2, cy = size / 2, r = size * 0.48;
+
+  const grad = ctx.createRadialGradient(cx, cy, r * 0.12, cx, cy, r);
+  if (hueMode === 'emerald') {
+    grad.addColorStop(0.0, '#c8a63c');
+    grad.addColorStop(0.35, '#72b043');
+    grad.addColorStop(0.80, '#2d6a34');
+    grad.addColorStop(1.0, '#0d1f12');
+  } else {
+    grad.addColorStop(0.0, '#e59a24');
+    grad.addColorStop(0.38, '#d4a12a');
+    grad.addColorStop(0.82, '#876314');
+    grad.addColorStop(1.0, '#1f1608');
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 460; i++) {
+    const ang = (i / 460) * Math.PI * 2 + (Math.random() - 0.5) * 0.04;
+    const r0 = r * (0.14 + Math.random() * 0.16);
+    const r1 = r * (0.72 + Math.random() * 0.24);
+    ctx.strokeStyle = i % 3 === 0 ? 'rgba(255, 240, 175, 0.26)' : 'rgba(35, 25, 8, 0.24)';
+    ctx.lineWidth = 0.8 + Math.random() * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+    ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = 'rgba(12, 10, 8, 0.92)';
+  ctx.lineWidth = 12;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.96, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const pw = Math.max(0.08, Math.min(0.72, pupilWidth)) * r * 0.72;
+  const ph = r * 0.74;
+  ctx.fillStyle = '#030304';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy - ph);
+  ctx.quadraticCurveTo(cx + pw * 1.35, cy, cx, cy + ph);
+  ctx.quadraticCurveTo(cx - pw * 1.35, cy, cx, cy - ph);
+  ctx.fill();
+
+  // Soft natural upper-eyelid cast shadow across top crescent of iris (huge realism boost!)
+  const lidShadow = ctx.createLinearGradient(0, cy - r, 0, cy - r * 0.05);
+  lidShadow.addColorStop(0.0, 'rgba(8, 6, 4, 0.72)');
+  lidShadow.addColorStop(0.45, 'rgba(10, 8, 5, 0.28)');
+  lidShadow.addColorStop(1.0, 'rgba(10, 8, 5, 0.0)');
+  ctx.fillStyle = lidShadow;
+  ctx.fillRect(0, 0, size, size * 0.55);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.encoding = THREE.sRGBEncoding;
+  return tex;
+}
+
+function createNoseTextures() {
+  const size = 256;
+  const bumpC = document.createElement('canvas');
+  bumpC.width = size; bumpC.height = size;
+  const bCtx = bumpC.getContext('2d');
+  bCtx.fillStyle = '#383838';
+  bCtx.fillRect(0, 0, size, size);
+
+  const colC = document.createElement('canvas');
+  colC.width = size; colC.height = size;
+  const cCtx = colC.getContext('2d');
+  const cg = cCtx.createRadialGradient(size * 0.5, size * 0.48, size * 0.08, size * 0.5, size * 0.5, size * 0.52);
+  cg.addColorStop(0.0, '#e3968c');
+  cg.addColorStop(0.70, '#c4746a');
+  cg.addColorStop(0.92, '#734039');
+  cg.addColorStop(1.0, '#3a201d');
+  cCtx.fillStyle = cg;
+  cCtx.fillRect(0, 0, size, size);
+
+  for (let i = 0; i < 1600; i++) {
+    const x = Math.random() * size, y = Math.random() * size;
+    const rad = 1.4 + Math.random() * 2.0;
+    const g = bCtx.createRadialGradient(x, y, 0, x, y, rad);
+    g.addColorStop(0, '#f5f5f5');
+    g.addColorStop(1, '#282828');
+    bCtx.fillStyle = g;
+    bCtx.beginPath();
+    bCtx.arc(x, y, rad, 0, Math.PI * 2);
+    bCtx.fill();
+  }
+
+  const colTex = new THREE.CanvasTexture(colC);
+  colTex.encoding = THREE.sRGBEncoding;
+  return { colorMap: colTex, bumpMap: new THREE.CanvasTexture(bumpC) };
+}
+
+function buildFelineOrgans(initialPupil = 0.24) {
+  const group = new THREE.Group();
+  group.position.set(HEAD_OFFSET.x, HEAD_OFFSET.y, HEAD_OFFSET.z);
+  group.scale.setScalar(getActiveFelinePose().headScale || 1.0);
+
+  // === 1. COMPACT RECESSED DUAL-LAYER EYES (Nested cleanly inside SDF orbit!) ===
+  const irisTex = createIrisTexture(initialPupil, 'amber');
+  const irisMat = new THREE.MeshStandardMaterial({ map: irisTex, roughness: 0.18, metalness: 0.05 });
+  const corneaMat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff, roughness: 0.015, metalness: 0.0,
+    clearcoat: 1.0, clearcoatRoughness: 0.01, transparent: true, opacity: 0.26, envMapIntensity: 2.5
+  });
+  const lidRimMat = new THREE.MeshStandardMaterial({ color: 0x1a1311, roughness: 0.30, metalness: 0.02 });
+
+  const caruncleMat = new THREE.MeshStandardMaterial({
+    color: 0x331917, roughness: 0.22, metalness: 0.02
+  });
+
+  // Soft-feathered studio window catchlight texture (no harsh square edges at macro zoom!)
+  const clCanvas = document.createElement('canvas');
+  clCanvas.width = 64; clCanvas.height = 64;
+  const clCtx = clCanvas.getContext('2d');
+  const clG = clCtx.createRadialGradient(32, 32, 4, 32, 32, 28);
+  clG.addColorStop(0.0, 'rgba(255, 253, 246, 0.92)');
+  clG.addColorStop(0.55, 'rgba(255, 250, 240, 0.65)');
+  clG.addColorStop(1.0, 'rgba(255, 250, 240, 0.0)');
+  clCtx.fillStyle = clG;
+  clCtx.fillRect(0, 0, 64, 64);
+  const catchlightMat = new THREE.MeshBasicMaterial({
+    map: new THREE.CanvasTexture(clCanvas), transparent: true, depthWrite: false
+  });
+
+  [-1, 1].forEach((side) => {
+    const eyePivot = new THREE.Group();
+    eyePivot.position.set(side * 0.124, 0.034, 0.245);
+    eyePivot.rotation.y = side * 0.24;
+    eyePivot.rotation.z = side * 0.14;
+
+    const irisGeo = new THREE.SphereGeometry(0.056, 28, 22);
+    const pos = irisGeo.attributes.position;
+    const uv = irisGeo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      uv.setXY(i,
+        Math.max(0, Math.min(1, 0.5 + pos.getX(i) / 0.104)),
+        Math.max(0, Math.min(1, 0.5 + pos.getY(i) / 0.104)));
+    }
+    const irisMesh = new THREE.Mesh(irisGeo, irisMat);
+
+    const corneaGeo = new THREE.SphereGeometry(0.0585, 28, 22);
+    corneaGeo.scale(1.0, 1.0, 1.05);
+    const corneaMesh = new THREE.Mesh(corneaGeo, corneaMat);
+
+    // Crisp, unbroken thin dark feline palpebral eyeliner seated right at the fur-to-cornea rim
+    const rimGeo = new THREE.TorusGeometry(0.055, 0.0031, 8, 32);
+    const rPos = rimGeo.attributes.position;
+    for (let i = 0; i < rPos.count; i++) {
+      const rx = rPos.getX(i), ry = rPos.getY(i), rz = rPos.getZ(i);
+      const corner = Math.min(1.0, Math.abs(rx) / 0.055);
+      const almondScaleY = 0.77 * (1.0 - corner * corner * 0.44);
+      const isInner = (rx * side) < 0 ? 1.0 : 0.0;
+      const innerDip = isInner * corner * corner * 0.011;
+      rPos.setXYZ(i, rx * 1.05, ry * almondScaleY - innerDip, rz + (1.0 - corner * corner) * 0.019 + 0.003);
+    }
+    rimGeo.computeVertexNormals();
+    const rimMesh = new THREE.Mesh(rimGeo, lidRimMat);
+
+    // Sleek, recessed dark-rose medial conjunctiva tucked cleanly INSIDE inner corner (zero pimple!)
+    const caruncle = new THREE.Mesh(new THREE.SphereGeometry(0.009, 10, 8), caruncleMat);
+    caruncle.scale.set(0.85, 0.52, 0.42);
+    caruncle.position.set(-side * 0.044, -0.011, 0.012);
+
+    // Soft-feathered primary window catchlight + tiny lower-opposite secondary reflection
+    const catch1 = new THREE.Mesh(new THREE.PlaneGeometry(0.020, 0.016), catchlightMat);
+    catch1.position.set(0.016, 0.014, 0.0585);
+    catch1.rotation.set(-0.22, 0.25, 0.12);
+
+    const catch2 = new THREE.Mesh(new THREE.PlaneGeometry(0.008, 0.008), catchlightMat);
+    catch2.position.set(-0.014, -0.015, 0.0580);
+    catch2.rotation.set(0.20, -0.22, 0.0);
+
+    eyePivot.add(irisMesh, corneaMesh, rimMesh, caruncle, catch1, catch2);
+    group.add(eyePivot);
+  });
+
+  // === 2. COMPACT WET COBBLESTONE NOSE WITH TRUE CONCAVE CARVED NOSTRILS ===
+  const noseTex = createNoseTextures();
+  const noseMat = new THREE.MeshPhysicalMaterial({
+    map: noseTex.colorMap,
+    bumpMap: noseTex.bumpMap,
+    bumpScale: 0.0055,
+    roughness: 0.24,
+    metalness: 0.0,
+    clearcoat: 0.88,
+    clearcoatRoughness: 0.14,
+    vertexColors: true
+  });
+
+  const noseGeo = new THREE.SphereGeometry(1, 44, 34);
+  const nPos = noseGeo.attributes.position;
+  const nUv = noseGeo.attributes.uv;
+  const nCol = new Float32Array(nPos.count * 3);
+
+  for (let i = 0; i < nPos.count; i++) {
+    let x = nPos.getX(i), y = nPos.getY(i), z = nPos.getZ(i);
+    nUv.setXY(i, 0.5 + x * 0.45, 0.5 + y * 0.45);
+
+    let sx = x * 0.045;
+    let sy = y * 0.027;
+    let sz = z * 0.026;
+
+    if (y > 0.25) sy *= 0.86;
+    if (y < 0) {
+      const t = Math.min(1, -y);
+      sx *= (1.0 - t * 0.65);
+      sz *= (1.0 - t * 0.15);
+    }
+
+    let shade = 1.0;
+    // Delicate central vertical philtrum groove
+    if (z > 0 && Math.abs(sx) < 0.009 && y < 0.35) {
+      const g = 1.0 - Math.abs(sx) / 0.009;
+      sz -= g * g * 0.0045;
+      shade *= (1.0 - g * 0.25);
+    }
+
+    // TRUE CONCAVE COMMA-SHAPED NOSTRILS carved inward into the front-lower nose!
+    if (z > 0.1) {
+      const ax = Math.abs(sx);
+      const tSlit = Math.max(0, Math.min(1, (ax - 0.012) / 0.017));
+      const slitX = 0.012 + tSlit * 0.017;
+      const slitY = -0.009 + Math.pow(tSlit, 0.78) * 0.012;
+      const dSlit = Math.hypot((ax - slitX) * 1.05, (sy - slitY) * 1.45);
+      const slitRad = 0.0092 * (1.0 - tSlit * 0.38);
+      if (dSlit < slitRad) {
+        const depth = Math.cos((dSlit / slitRad) * Math.PI * 0.5);
+        sz -= depth * depth * 0.021;
+        sy -= depth * 0.0018;
+        shade *= Math.max(0.06, 1.0 - depth * depth * 0.96);
+      }
+    }
+
+    nPos.setXYZ(i, sx, sy, sz);
+    nCol[i * 3] = shade;
+    nCol[i * 3 + 1] = shade * (0.94 + 0.06 * shade);
+    nCol[i * 3 + 2] = shade * (0.92 + 0.08 * shade);
+  }
+  noseGeo.setAttribute('color', new THREE.BufferAttribute(nCol, 3));
+  noseGeo.computeVertexNormals();
+
+  const noseMesh = new THREE.Mesh(noseGeo, noseMat);
+  noseMesh.position.set(0, -0.034, 0.407);
+  group.add(noseMesh);
+
+  // === 3. ANATOMICAL WHISKERS, BROW HAIRS & SOFT INNER-EAR FURNISHINGS ===
+  const whiskerMat = new THREE.MeshStandardMaterial({
+    color: 0xf8f6f0, roughness: 0.22, metalness: 0.04, transparent: true, opacity: 0.85
+  });
+  const earTuftMat = new THREE.MeshStandardMaterial({
+    color: 0xf7f2eb, roughness: 0.55, transparent: true, opacity: 0.68
+  });
+
+  const addCurveHair = (pts, rBase, mat = whiskerMat) => {
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const tube = new THREE.TubeGeometry(curve, 7, rBase, 4, false);
+    const p = tube.attributes.position;
+    const tPts = curve.getPoints(7);
+    for (let ring = 0; ring <= 7; ring++) {
+      const taper = 1.0 - (ring / 7) * 0.90;
+      const center = tPts[ring];
+      for (let v = 0; v < 5; v++) {
+        const idx = ring * 5 + v;
+        if (idx >= p.count) continue;
+        p.setXYZ(idx,
+          center.x + (p.getX(idx) - center.x) * taper,
+          center.y + (p.getY(idx) - center.y) * taper,
+          center.z + (p.getZ(idx) - center.z) * taper);
+      }
+    }
+    tube.computeVertexNormals();
+    group.add(new THREE.Mesh(tube, mat));
+  };
+
+  [-1, 1].forEach((side) => {
+    // Organic radially-fanned delicate mystacial whiskers (thin, graceful downward arc, varied angles!)
+    const whiskerSpecs = [
+      // [bx, by, bz, len, dyMid, dyEnd, sweepBack]
+      [0.052, -0.076, 0.368, 0.24,  0.014, -0.018, 0.08],
+      [0.068, -0.074, 0.356, 0.29,  0.018, -0.012, 0.11],
+      [0.084, -0.078, 0.340, 0.26,  0.010, -0.024, 0.13],
+      [0.050, -0.090, 0.334, 0.28, -0.006, -0.058, 0.09],
+      [0.066, -0.089, 0.358, 0.33, -0.008, -0.065, 0.12],
+      [0.083, -0.092, 0.344, 0.30, -0.012, -0.072, 0.14],
+      [0.056, -0.104, 0.362, 0.25, -0.026, -0.102, 0.09],
+      [0.074, -0.106, 0.350, 0.27, -0.032, -0.115, 0.12],
+      [0.090, -0.102, 0.334, 0.22, -0.028, -0.105, 0.14]
+    ];
+    whiskerSpecs.forEach(([ox, oy, oz, len, dyM, dyE, sw]) => {
+      const bx = side * ox;
+      addCurveHair([
+        new THREE.Vector3(bx, oy, oz),
+        new THREE.Vector3(bx + side * len * 0.50, oy + dyM, oz - sw * 0.38),
+        new THREE.Vector3(bx + side * len, oy + dyE, oz - sw)
+      ], 0.00105);
+    });
+
+    // Anatomically anchored superciliary (eyebrow) whiskers sprouting directly from the brow pad above inner-mid eye!
+    const browSpecs = [
+      [0.080, 0.106, 0.292, 0.055, 0.052,  0.036],
+      [0.092, 0.112, 0.284, 0.078, 0.062,  0.028],
+      [0.105, 0.115, 0.274, 0.095, 0.056,  0.018],
+      [0.118, 0.114, 0.262, 0.102, 0.042,  0.006]
+    ];
+    browSpecs.forEach(([ox, oy, oz, lx, ly, lz]) => {
+      const bx = side * ox;
+      addCurveHair([
+        new THREE.Vector3(bx, oy, oz),
+        new THREE.Vector3(bx + side * lx * 0.52, oy + ly * 0.72, oz + lz * 0.65),
+        new THREE.Vector3(bx + side * lx, oy + ly, oz + lz)
+      ], 0.00095);
+    });
+
+    // Soft organic ear-tuft furnishings ONLY near lower-inner ear opening (varied angles, wispy!)
+    const tuftSpecs = [
+      [0.148, 0.228, 0.054, 0.068,  0.026, 0.032],
+      [0.156, 0.244, 0.052, 0.078,  0.016, 0.038],
+      [0.164, 0.262, 0.048, 0.072,  0.006, 0.035],
+      [0.172, 0.282, 0.045, 0.058, -0.004, 0.030],
+      [0.152, 0.236, 0.056, 0.054,  0.036, 0.028]
+    ];
+    tuftSpecs.forEach(([ox, oy, oz, lx, ly, lz]) => {
+      const bx = side * ox;
+      addCurveHair([
+        new THREE.Vector3(bx, oy, oz),
+        new THREE.Vector3(bx + side * lx * 0.55, oy + ly * 0.65, oz + lz * 0.65),
+        new THREE.Vector3(bx + side * lx, oy + ly, oz + lz)
+      ], 0.0012, earTuftMat);
+    });
+  });
+
+  // Soft glossy pink feline tongue (hidden unless grooming/licking paw!)
+  const tongueGrp = new THREE.Group();
+  tongueGrp.position.set(0.0, -0.118, 0.355);
+  tongueGrp.visible = false;
+  const tongueGeo = new THREE.SphereGeometry(0.022, 14, 12);
+  tongueGeo.scale(1.05, 0.36, 1.85);
+  tongueGeo.translate(0.0, -0.004, 0.024);
+  const tongueMat = new THREE.MeshPhysicalMaterial({
+    color: 0xe68a90, roughness: 0.22, metalness: 0.0, clearcoat: 0.72, clearcoatRoughness: 0.18
+  });
+  const tongueMesh = new THREE.Mesh(tongueGeo, tongueMat);
+  tongueGrp.add(tongueMesh);
+  group.add(tongueGrp);
+
+  function setTongueOut(amount) {
+    const a = Math.max(0, Math.min(1, amount));
+    if (a < 0.03) {
+      tongueGrp.visible = false;
+      return;
+    }
+    tongueGrp.visible = true;
+    tongueGrp.scale.set(0.75 + a * 0.35, 0.8 + a * 0.25, 0.35 + a * 1.15);
+    tongueGrp.rotation.x = 0.22 + a * 0.28;
+    tongueGrp.rotation.y = 0.14;
+  }
+
+  return {
+    group,
+    setTongueOut,
+    updatePupil(dilation, hueMode) {
+      const nextTex = createIrisTexture(dilation, hueMode);
+      irisMat.map.dispose();
+      irisMat.map = nextTex;
+      irisMat.needsUpdate = true;
+    }
+  };
+}
+
+
+
+/**
+ * organs/feline-paws.js
+ * Issue #3 (Rounds 11-15 Polished):
+ * - Thick, lofty, plush feline front & hind paws (+45% dorsal arch & toe height — ZERO flat pancakes!)
+ * - Soft creamy-white velvet brushed texture + soft inter-digital cleft shading
+ * - Dedicated plush white 3D fur tufts wrapping the paw domes & toe tops (eliminates clay/plastic look!)
+ * - Grounded pink toe beans & heart-shaped metacarpal pads underneath
+ */
+function createPawVelvetTexture() {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size; c.height = size;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#efe7dc';
+  ctx.fillRect(0, 0, size, size);
+  for (let i = 0; i < 3200; i++) {
+    const x = Math.random() * size;
+    const y = Math.random() * size;
+    const shade = 222 + Math.floor(Math.random() * 28);
+    ctx.strokeStyle = `rgba(${shade}, ${shade - 4}, ${shade - 10}, 0.38)`;
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (Math.random() - 0.5) * 1.5, y + 6 + Math.random() * 9);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.encoding = THREE.sRGBEncoding;
+  return tex;
+}
+
+function buildPlushToeGeo(rx, ry, rz) {
+  const geo = new THREE.SphereGeometry(1, 24, 18);
+  const pos = geo.attributes.position;
+  const col = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    let sx = x * rx * (z > 0 ? (1.0 - z * 0.08) : 1.0);
+    let sy = y * ry;
+    let sz = z * rz;
+
+    // Gentle grounded bottom pad while keeping a proud, lofty arched knuckle top!
+    if (sy < -ry * 0.62) sy = -ry * 0.62 + (sy + ry * 0.62) * 0.18;
+    if (y > 0) sy += Math.sin(Math.max(0, z) * Math.PI) * ry * 0.14;
+
+    // Subtle retracted claw-sheath dimple
+    let ao = 1.0;
+    if (z > 0.78 && Math.abs(x) < 0.18 && y > -0.20 && y < 0.24) {
+      const d = (1.0 - Math.abs(x) / 0.18) * Math.max(0, (z - 0.78) / 0.22);
+      sz -= d * rz * 0.09;
+      ao *= (1.0 - d * 0.28);
+    }
+    const sideAO = 1.0 - Math.pow(Math.abs(x), 2.5) * 0.14;
+    const botAO = y < 0 ? (1.0 + y * 0.16) : 1.0;
+    const shade = Math.max(0.70, ao * sideAO * botAO);
+
+    pos.setXYZ(i, sx, sy, sz);
+    col[i * 3] = shade;
+    col[i * 3 + 1] = shade * 0.99;
+    col[i * 3 + 2] = shade * 0.97;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createAnatomicalPaw(pawMat, padMat, isHind = false) {
+  const paw = new THREE.Group();
+  const s = isHind ? 0.96 : 1.0;
+  const hBoost = isHind ? 1.04 : 1.0; // Proud thick arch on BOTH front AND hind paws (zero pancake!)
+
+  // 1. Lofty, thick dorsal paw arch blending smoothly up into the white ankle/wrist sock
+  const domeGeo = new THREE.SphereGeometry(1, 24, 18);
+  const dp = domeGeo.attributes.position;
+  const dc = new Float32Array(dp.count * 3);
+  for (let i = 0; i < dp.count; i++) {
+    const rawY = dp.getY(i);
+    const topTaper = rawY > 0 ? (1.0 - rawY * 0.22) : 1.0;
+    let x = dp.getX(i) * 0.062 * s * topTaper;
+    let y = rawY * 0.068 * s * hBoost;
+    let z = dp.getZ(i) * 0.072 * s * topTaper;
+    if (y < -0.036 * s) y = -0.036 * s;
+    dp.setXYZ(i, x, y, z);
+    const shade = 0.93 + Math.max(0, rawY) * 0.07;
+    dc[i * 3] = shade; dc[i * 3 + 1] = shade * 0.99; dc[i * 3 + 2] = shade * 0.97;
+  }
+  domeGeo.setAttribute('color', new THREE.BufferAttribute(dc, 3));
+  domeGeo.computeVertexNormals();
+  const dome = new THREE.Mesh(domeGeo, pawMat);
+  dome.position.set(0, 0.044 * s * hBoost, -0.006 * s);
+  paw.add(dome);
+
+  // 2. Four thick, lofty, snug plush feline toes (+45% thicker & rounder!)
+  const toeLayout = [
+    [-0.044, 0.034, 0.034, -0.10, 0.024, 0.039, 0.048],
+    [-0.015, 0.037, 0.050, -0.03, 0.025, 0.042, 0.054],
+    [ 0.015, 0.037, 0.050,  0.03, 0.025, 0.042, 0.054],
+    [ 0.044, 0.034, 0.034,  0.10, 0.024, 0.039, 0.048]
+  ];
+
+  toeLayout.forEach(([tx, ty, tz, yaw, rx, ry, rz]) => {
+    const tGrp = new THREE.Group();
+    tGrp.position.set(tx * s, ty * s * hBoost, tz * s);
+    tGrp.rotation.y = yaw;
+    tGrp.add(new THREE.Mesh(buildPlushToeGeo(rx * s, ry * s * hBoost, rz * s), pawMat));
+
+    // Plump pink toe bean on underside
+    const bean = new THREE.Mesh(new THREE.SphereGeometry(0.014 * s, 10, 8), padMat);
+    bean.scale.set(1.0, 0.55, 1.2);
+    bean.position.set(0, -0.024 * s * hBoost, 0.004 * s);
+    tGrp.add(bean);
+    paw.add(tGrp);
+  });
+
+  // 3. Central heart-shaped metacarpal pad underneath
+  const mainPad = new THREE.Mesh(new THREE.SphereGeometry(0.028 * s, 12, 10), padMat);
+  mainPad.scale.set(1.15, 0.42, 0.95);
+  mainPad.position.set(0, 0.008 * s, -0.005 * s);
+  paw.add(mainPad);
+
+  return paw;
+}
+
+function buildFelinePaws() {
+  const group = new THREE.Group();
+  const pawTex = createPawVelvetTexture();
+  const pawMat = new THREE.MeshStandardMaterial({
+    map: pawTex,
+    roughness: 0.84,
+    metalness: 0.0,
+    vertexColors: true
+  });
+  const padMat = new THREE.MeshPhysicalMaterial({
+    color: 0xd48a84, roughness: 0.35, clearcoat: 0.35, clearcoatRoughness: 0.4
+  });
+
+  const pose = getActiveFelinePose();
+  const fA = pose.paws.front;
+  const hA = pose.paws.hind;
+
+  const tuftGeo = new THREE.ConeGeometry(0.0032, 0.022, 3);
+  tuftGeo.translate(0, 0.011, 0);
+  const tuftMat = new THREE.MeshStandardMaterial({ color: 0xf2ebe0, roughness: 0.86, metalness: 0.0 });
+  const dummy = new THREE.Object3D();
+  let rng = 42913;
+  const rand = () => { rng = (rng * 16807) % 2147483647; return (rng - 1) / 2147483646; };
+
+  function addLocalPawTufts(pawGrp, s) {
+    const cnt = 300;
+    const tufts = new THREE.InstancedMesh(tuftGeo, tuftMat, cnt);
+    for (let i = 0; i < cnt; i++) {
+      const ang = rand() * Math.PI * 2;
+      const rad = Math.sqrt(rand()) * 0.068 * s;
+      const px = Math.cos(ang) * rad;
+      const pz = Math.sin(ang) * rad + 0.012;
+      const hDome = Math.max(0.018, 0.072 * (1.0 - (rad / (0.078 * s)) ** 2));
+      dummy.position.set(px, hDome, pz);
+      dummy.rotation.set(1.15 + (rand() - 0.5) * 0.25, (rand() - 0.5) * 0.45, (rand() - 0.5) * 0.25);
+      dummy.scale.setScalar(0.75 + rand() * 0.55);
+      dummy.updateMatrix();
+      tufts.setMatrixAt(i, dummy.matrix);
+    }
+    tufts.instanceMatrix.needsUpdate = true;
+    pawGrp.add(tufts);
+  }
+
+  const pawsMap = {};
+  [-1, 1].forEach((side) => {
+    const fp = createAnatomicalPaw(pawMat, padMat, false);
+    addLocalPawTufts(fp, 1.0);
+    fp.position.set(side * fA.x, 0.002, fA.z);
+    fp.rotation.y = side * fA.yaw;
+    group.add(fp);
+    pawsMap[side < 0 ? 'fpL' : 'fpR'] = { mesh: fp, worldPos: [side * fA.x, 0.002, fA.z] };
+
+    const hp = createAnatomicalPaw(pawMat, padMat, true);
+    addLocalPawTufts(hp, 0.96);
+    hp.position.set(side * hA.x, 0.002, hA.z);
+    hp.rotation.y = side * hA.yaw;
+    group.add(hp);
+    pawsMap[side < 0 ? 'hpL' : 'hpR'] = { mesh: hp, worldPos: [side * hA.x, 0.002, hA.z] };
+  });
+
+  return { group, pawMat, pawsMap };
+}
+
+
+/**
+ * groom/strand-groomer.js
+ * V0.4 Ultra-Plush Velvety Coat System:
+ * 1. Matching Tabby/Calico/Tuxedo Velvety Undercoat Shader on the base SDF mesh (ZERO dark bald gaps!)
+ * 2. Eliminated harsh cubic-grid clumping spikes ("一缕一缕" completely fixed!)
+ * 3. Silky, fine, soft-feathered 3D guard-hair strands with warm multiple-scattering orange glow
+ *    and selectable Quality Tiers (标准 80K / 超清 140K / 极致 220K)
+ */
+
+
+// Shared biological coat genetics GLSL chunk (used by BOTH velvety undercoat AND 3D fur strands!)
+const COAT_GENETICS_GLSL = `
+  vec3 evalCoatColor(vec3 p, float t, float seed, int coatType, vec3 headOff, float headScale, int poseMode) {
+    float ax = abs(p.x);
+    float axH = ax / headScale;
+    float hy = (p.y - headOff.y) / headScale;
+    float hz = (p.z - headOff.z) / headScale;
+
+    // Round 8: Authentic feline forehead "M" marking + iconic eye-corner "mascara" tabby lines!
+    float foreheadZone = smoothstep(0.08, 0.16, hy) * smoothstep(0.30, 0.20, hy) * smoothstep(0.16, 0.02, axH) * smoothstep(0.08, 0.26, hz);
+    float mBars = smoothstep(0.35, 0.85, cos(axH * 58.0 - (hy - 0.14) * 8.0));
+    float foreheadM = foreheadZone * mBars;
+
+    // Two classic tabby "mascara" stripes sweeping back from outer eye corner across upper cheek!
+    float mascaraZone = smoothstep(0.15, 0.20, axH) * smoothstep(0.32, 0.26, axH) * smoothstep(-0.08, 0.02, hy) * smoothstep(0.10, 0.02, hy) * smoothstep(0.28, 0.04, hz);
+    float mascara1 = smoothstep(0.022, 0.006, abs(hy - (0.030 - (axH - 0.16) * 0.38)));
+    float mascara2 = smoothstep(0.022, 0.006, abs(hy - (-0.015 - (axH - 0.16) * 0.42)));
+    float mascara = mascaraZone * clamp(mascara1 + mascara2, 0.0, 1.0);
+    float warp = sin(p.y * 13.0 + p.z * 8.0) * 0.32 + cos(ax * 15.0 - p.y * 9.0) * 0.22;
+    float bodyStripes = smoothstep(0.24, 0.82, sin(p.y * 20.0 + p.z * 15.0 + warp * 2.4));
+
+    float isTail = 0.0;
+    float tailRings = 0.0;
+    float bibNoise = sin(p.y * 28.0 + ax * 36.0) * 0.025;
+    float whiteBib = 0.0;
+    float whiteSocks = 0.0;
+    if (poseMode == 1) {
+      // Standing pose: upright S-tail, front chest bib, white socks on all 4 lower paws
+      isTail = smoothstep(-0.56, -0.66, p.z) * smoothstep(0.72, 0.84, p.y);
+      // Soft natural feathered plush tail shading (NO harsh raccoon rings!)
+      float softMottle = (0.5 + 0.5 * sin(p.y * 9.0 + p.x * 14.0 + p.z * 6.0)) * 0.18;
+      float dorsalShade = smoothstep(-0.88, -0.96, p.z) * 0.16;
+      tailRings = clamp((softMottle + dorsalShade) * isTail, 0.0, 0.32);
+      whiteBib = smoothstep(1.06, 0.86, p.y) * smoothstep(0.50, 0.68, p.y) * smoothstep(0.19 + bibNoise, 0.05, ax) * smoothstep(0.36, 0.52, p.z);
+      whiteSocks = smoothstep(0.18, 0.08, p.y);
+    } else {
+      isTail = smoothstep(0.38, 0.48, p.x) * smoothstep(0.28, 0.16, p.y)
+             + smoothstep(-0.36, -0.46, p.z) * smoothstep(0.26, 0.16, p.y)
+             + smoothstep(0.28, 0.36, p.x) * smoothstep(0.42, 0.52, p.z) * smoothstep(0.24, 0.14, p.y);
+      float tailTip = smoothstep(0.42, 0.56, p.z) * smoothstep(0.28, 0.38, p.x) * smoothstep(0.22, 0.12, p.y);
+      tailRings = clamp(smoothstep(0.12, 0.78, sin((p.x * 1.1 + p.z * 1.3) * 26.0)) * clamp(isTail, 0.0, 1.0) + tailTip * 0.85, 0.0, 1.0);
+      whiteBib = smoothstep(1.30, 0.96, p.y) * smoothstep(0.26, 0.56, p.y) * smoothstep(0.23 + bibNoise, 0.06, ax) * smoothstep(0.17, 0.36, p.z);
+      whiteSocks = smoothstep(0.17, 0.075, p.y) * smoothstep(0.06, 0.17, p.z) * smoothstep(0.35, 0.26, p.x);
+    }
+    float whiteMuzzle = smoothstep(0.21, 0.34, hz) * smoothstep(-0.04, -0.14, hy) * smoothstep(0.135, 0.042, axH);
+    float whiteMask = clamp(whiteBib + whiteMuzzle + whiteSocks, 0.0, 1.0);
+    float eyeRing = smoothstep(0.115, 0.064, length(vec3(axH - 0.124, hy - 0.036, hz - 0.258)));
+
+    // Gentle warm agouti hair-shaft sheen (no muddy dark roots!)
+    float agouti = mix(0.88, 1.07, smoothstep(0.10, 0.72, t)) * mix(1.0, 0.94, smoothstep(0.85, 1.0, t));
+    float jitter = (seed - 0.5) * 0.075;
+
+    vec3 col;
+    if (coatType == 0) {
+      // Soft creamy-golden ginger tabby (warm multiple-scattering orange)
+      vec3 baseO = vec3(0.84, 0.50, 0.22);
+      vec3 darkO = vec3(0.60, 0.29, 0.10);
+      vec3 cream = vec3(0.96, 0.92, 0.86);
+      float bs = bodyStripes * (1.0 - isTail * 0.85);
+      col = mix(baseO, darkO, clamp(bs * 0.44 + foreheadM * 0.72 + mascara * 0.68 + tailRings * 0.60, 0.0, 1.0));
+      col = mix(col, cream, clamp(whiteMask * 0.92 + eyeRing * 0.45, 0.0, 1.0));
+    } else if (coatType == 1) {
+      vec3 agoutiC = vec3(0.50, 0.45, 0.39);
+      vec3 darkChar = vec3(0.14, 0.13, 0.12);
+      vec3 cream = vec3(0.90, 0.86, 0.80);
+      col = mix(agoutiC, darkChar, clamp(bodyStripes * 0.68 + foreheadM * 0.85 + mascara * 0.82 + tailRings * 0.80, 0.0, 1.0));
+      col = mix(col, cream, clamp(whiteMask * 0.86 + eyeRing * 0.50, 0.0, 1.0));
+    } else if (coatType == 2) {
+      vec3 whiteC = vec3(0.95, 0.93, 0.89);
+      vec3 orangeP = vec3(0.82, 0.45, 0.18);
+      vec3 blackP = vec3(0.11, 0.10, 0.11);
+      float pO = smoothstep(0.12, 0.28, sin(p.x * 4.2 + p.y * 3.0 + p.z * 2.4 + 0.8));
+      float pB = smoothstep(0.18, 0.36, cos(p.x * 3.6 - p.y * 3.2 + p.z * 2.8 + 2.1));
+      col = mix(whiteC, orangeP, pO);
+      col = mix(col, blackP, pB);
+      col = mix(col, whiteC, whiteMask * 0.94);
+    } else {
+      vec3 jet = vec3(0.10, 0.10, 0.11);
+      vec3 whiteC = vec3(0.96, 0.95, 0.92);
+      col = mix(jet, whiteC, clamp(whiteMask * 0.96, 0.0, 1.0));
+    }
+    return clamp(col * agouti + jitter, 0.02, 0.98);
+  }
+`;
+
+// 1. Matching Velvety Undercoat Shader for the Base SDF Mesh (eliminates ALL bald gaps!)
+const SKIN_HELPER_GLSL = `
+  attribute vec4 aSkinIndex;
+  attribute vec4 aSkinWeight;
+  uniform int uUseSkinning;
+  uniform mat4 uBoneMatrices[27];
+  uniform vec4 uJointPressure[2];
+
+  mat4 getSkinMatrix() {
+    if (uUseSkinning == 0) return mat4(1.0);
+    return aSkinWeight.x * uBoneMatrices[int(aSkinIndex.x)]
+         + aSkinWeight.y * uBoneMatrices[int(aSkinIndex.y)]
+         + aSkinWeight.z * uBoneMatrices[int(aSkinIndex.z)]
+         + aSkinWeight.w * uBoneMatrices[int(aSkinIndex.w)];
+  }
+
+  // Real-time soft-tissue skin pressure deformation:
+  // Preserves anatomical muscle/skin volume & creates soft organic compression folds at bending joints!
+  vec3 computeSkinPressureOffset(vec3 restPos, vec3 skinnedNorm) {
+    if (uUseSkinning == 0) return vec3(0.0);
+    float jointZone = clamp(4.0 * aSkinWeight.x * aSkinWeight.y, 0.0, 1.0);
+    float pSpine   = uJointPressure[0].x;
+    float pLElbow  = uJointPressure[0].y;
+    float pRElbow  = uJointPressure[0].z;
+    float pHind    = uJointPressure[0].w;
+    float pNeck    = uJointPressure[1].x;
+    float pLSh     = uJointPressure[1].y;
+    float pRSh     = uJointPressure[1].z;
+    float pCrouch  = uJointPressure[1].w;
+
+    float localP = 0.0;
+    // Spine & belly soft-tissue compression bulge
+    if (restPos.y > 0.56 && restPos.z > -0.46 && restPos.z < 0.36) {
+      localP += pSpine * 0.024 + pCrouch * 0.016;
+    }
+    // Neck throat fold under head bow / grooming
+    if (restPos.y > 0.84 && restPos.y < 1.18 && restPos.z > 0.34) {
+      localP += pNeck * 0.022;
+    }
+    // Left / Right shoulder & elbow crease volume-preserving bulge
+    if (restPos.z > 0.14 && restPos.y < 0.84) {
+      float sideP = restPos.x < 0.0 ? (pLElbow * 0.020 + pLSh * 0.018) : (pRElbow * 0.020 + pRSh * 0.018);
+      localP += sideP;
+    }
+    // Hind thigh / knee / hock muscular bulge under crouch or gallop
+    if (restPos.z < -0.14 && restPos.y < 0.84) {
+      localP += (pHind * 0.022 + pCrouch * 0.024);
+    }
+
+    // Subtle organic skin-fold micro-ripple along compressed joint crease
+    float creaseWave = 1.0 + 0.25 * sin(restPos.y * 34.0 + restPos.z * 26.0);
+    return skinnedNorm * (jointZone * localP * creaseWave);
+  }
+`;
+
+const UNDERCOAT_VS = `
+  ${SKIN_HELPER_GLSL}
+  varying vec3 vObjPos;
+  varying vec3 vWorldPos;
+  varying vec3 vNormal;
+  varying vec3 vVColor;
+  void main() {
+    vObjPos = position;
+    vVColor = color;
+    mat4 sm = getSkinMatrix();
+    vec3 sn = normalize(mat3(sm) * normal);
+    vec3 sp3 = (sm * vec4(position, 1.0)).xyz + computeSkinPressureOffset(position, sn);
+    vec4 wp = modelMatrix * vec4(sp3, 1.0);
+    vWorldPos = wp.xyz;
+    vNormal = normalize(mat3(modelMatrix) * sn);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const UNDERCOAT_FS = `
+  uniform int uCoatType;
+  uniform int uPoseMode;
+  uniform vec3 uHeadOffset;
+  uniform float uHeadScale;
+  uniform vec3 uKeyDir;
+  uniform vec3 uKeyColor;
+  uniform vec3 uRimDir;
+  uniform vec3 uRimColor;
+  uniform vec3 uFillColor;
+  varying vec3 vObjPos;
+  varying vec3 vWorldPos;
+  varying vec3 vNormal;
+  varying vec3 vVColor;
+  ${COAT_GENETICS_GLSL}
+
+  void main() {
+    vec3 N = normalize(vNormal);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    vec3 L = normalize(uKeyDir);
+    vec3 R = normalize(uRimDir);
+
+    // Fine brushed-velvet micro-hair texture on undercoat (eliminates smooth plastic shine!)
+    float microHair = sin(vObjPos.x * 240.0 + sin(vObjPos.y * 90.0) * 2.5) * cos(vObjPos.y * 190.0 + vObjPos.z * 160.0);
+    vec3 coat = evalCoatColor(vObjPos, 0.58, 0.5 + microHair * 0.14, uCoatType, uHeadOffset, uHeadScale, uPoseMode);
+    float earPinkMask = clamp((vVColor.r - vVColor.g) * 4.0, 0.0, 1.0);
+    vec3 albedo = mix(coat * 0.94, vec3(0.86, 0.60, 0.58), earPinkMask);
+
+    // Zero-clipping exposed hairless moist feline "ω" upper lip margin + soft pink lower lip cushion!
+    float hy = (vObjPos.y - uHeadOffset.y) / uHeadScale;
+    float hz = (vObjPos.z - uHeadOffset.z) / uHeadScale;
+    float ax = abs(vObjPos.x) / uHeadScale;
+    float philLine = smoothstep(0.34, 0.385, hz) * smoothstep(0.010, 0.002, ax) * smoothstep(-0.044, -0.060, hy) * smoothstep(-0.116, -0.095, hy);
+    float omegaY = -0.112 - 0.010 * sin(clamp(ax / 0.088, 0.0, 1.0) * 3.14159);
+    float lipMask = smoothstep(0.30, 0.355, hz) * smoothstep(0.096, 0.070, ax) * smoothstep(0.013, 0.003, abs(hy - omegaY));
+    // Soft exposed hairless pink lower lip cushion right under the central "ω" dip
+    float lowerLipMask = smoothstep(0.32, 0.365, hz) * smoothstep(0.042, 0.015, ax)
+                       * smoothstep(-0.110, -0.120, hy) * smoothstep(-0.136, -0.124, hy);
+
+    // Blend continuous hairless moist dark-rose lip margin & soft rose-pink lower lip (ZERO mesh clipping!)
+    albedo = mix(albedo, vec3(0.84, 0.56, 0.54), lowerLipMask * 0.85);
+    albedo = mix(albedo, vec3(0.24, 0.14, 0.14), clamp(lipMask * 0.88 + philLine * 0.52, 0.0, 1.0));
+
+    float diff = max(0.0, (dot(N, L) + 0.55) / 1.55);
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.8);
+    vec3 rim = uRimColor * fresnel * max(0.0, dot(N, R) * 0.5 + 0.5) * 0.42;
+    vec3 H = normalize(L + V);
+    float lipSpec = pow(max(dot(N, H), 0.0), 28.0) * clamp(lipMask + lowerLipMask, 0.0, 1.0) * 0.28;
+    vec3 color = albedo * (uFillColor * 0.56 + uKeyColor * diff * 1.08) + rim + uKeyColor * lipSpec;
+    gl_FragColor = vec4(color, 1.0);
+  }
+`;
+
+function makeIdentityBoneArray() {
+  const arr = [];
+  for (let i = 0; i < BONE_COUNT; i++) arr.push(new THREE.Matrix4());
+  return arr;
+}
+
+function makeDefaultPressure() { return [new THREE.Vector4(0,0,0,0), new THREE.Vector4(0,0,0,0)]; }
+
+function createSkinnedClayMaterial(boneMatrices = null, jointPressure = null) {
+  return new THREE.ShaderMaterial({
+    vertexShader: UNDERCOAT_VS,
+    fragmentShader: `
+      uniform vec3 uKeyDir;
+      varying vec3 vNormal;
+      varying vec3 vVColor;
+      void main() {
+        vec3 N = normalize(vNormal);
+        float diff = max(0.0, (dot(N, normalize(uKeyDir)) + 0.45) / 1.45);
+        vec3 col = vec3(0.64, 0.67, 0.71) * vVColor * (0.38 + diff * 0.85);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+    vertexColors: true,
+    uniforms: {
+      uUseSkinning: { value: boneMatrices ? 1 : 0 },
+      uBoneMatrices: { value: boneMatrices || makeIdentityBoneArray() },
+      uJointPressure: { value: jointPressure || makeDefaultPressure() },
+      uKeyDir: { value: new THREE.Vector3(0.65, 0.72, 0.55).normalize() }
+    }
+  });
+}
+
+function createVelvetUndercoatMaterial(boneMatrices = null, jointPressure = null) {
+  return new THREE.ShaderMaterial({
+    vertexShader: UNDERCOAT_VS,
+    fragmentShader: UNDERCOAT_FS,
+    vertexColors: true,
+    uniforms: {
+      uUseSkinning: { value: boneMatrices ? 1 : 0 },
+      uBoneMatrices: { value: boneMatrices || makeIdentityBoneArray() },
+      uJointPressure: { value: jointPressure || makeDefaultPressure() },
+      uCoatType: { value: 0 },
+      uPoseMode: { value: getActiveFelinePose().modeInt },
+      uHeadOffset: { value: new THREE.Vector3(HEAD_OFFSET.x, HEAD_OFFSET.y, HEAD_OFFSET.z) },
+      uHeadScale: { value: getActiveFelinePose().headScale || 1.0 },
+      uKeyDir: { value: new THREE.Vector3(0.65, 0.72, 0.55).normalize() },
+      uKeyColor: { value: new THREE.Color(0xfff4e4) },
+      uRimDir: { value: new THREE.Vector3(-0.7, 0.55, -0.85).normalize() },
+      uRimColor: { value: new THREE.Color(0xffc985) },
+      uFillColor: { value: new THREE.Color(0x95b6db) }
+    }
+  });
+}
+
+// 2. Silky Plush 3D Guard-Hair Shader (Zero cubic-grid clumping, sleek facial lay, warm multiple scattering!)
+const STRAND_VS = `
+  ${SKIN_HELPER_GLSL}
+  attribute vec3 aRootPos;
+  attribute vec3 aRootNorm;
+  attribute vec3 aFlowDir;
+  attribute float aLength;
+  attribute float aSeed;
+
+  uniform float uFurScale;
+  uniform float uSoftFlow;
+
+  varying float vT;
+  varying float vU;
+  varying float vSeed;
+  varying vec3 vWorldPos;
+  varying vec3 vObjRoot;
+  varying vec3 vTangent;
+  varying vec3 vNormal;
+
+  void main() {
+    float t = uv.y;
+    vT = t;
+    vU = uv.x;
+    vSeed = aSeed;
+    vObjRoot = aRootPos;
+
+    mat4 sm = getSkinMatrix();
+    mat3 sm3 = mat3(sm);
+    vec3 sNorm = normalize(sm3 * aRootNorm);
+    vec3 sRoot = (sm * vec4(aRootPos, 1.0)).xyz + computeSkinPressureOffset(aRootPos, sNorm);
+    vec3 sFlow = normalize(sm3 * aFlowDir);
+
+    float len = aLength * uFurScale;
+    float width = (0.0036 + 0.0022 * aLength * 10.0) * (1.0 - t * 0.94);
+
+    float waveX = sin(aRootPos.y * 19.0 + aRootPos.z * 14.0) * 0.14 * uSoftFlow;
+    float waveY = cos(aRootPos.x * 18.0 - aRootPos.z * 13.0) * 0.10 * uSoftFlow;
+    vec3 organicFlow = normalize(sFlow + vec3(waveX, -0.26 * t + waveY, -0.10 * t));
+
+    vec3 spineOffset = mix(sNorm, organicFlow, smoothstep(0.0, 0.24, t)) * (len * t);
+
+    vec3 tangent = normalize(mix(sNorm, organicFlow, clamp(t + 0.25, 0.0, 1.0)));
+    vec3 sideRef = abs(tangent.y) < 0.92 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 side = normalize(cross(tangent, sideRef));
+    float ang = aSeed * 6.28318;
+    vec3 side2 = normalize(cross(tangent, side));
+    vec3 bladeSide = side * cos(ang) + side2 * sin(ang);
+
+    vec3 localPos = sRoot + spineOffset + bladeSide * (position.x * width);
+    vec4 wp = modelMatrix * vec4(localPos, 1.0);
+    vWorldPos = wp.xyz;
+    vTangent = normalize(mat3(modelMatrix) * tangent);
+    vNormal = normalize(mat3(modelMatrix) * sNorm);
+
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const STRAND_FS = `
+  uniform int uCoatType;
+  uniform int uPoseMode;
+  uniform vec3 uHeadOffset;
+  uniform float uHeadScale;
+  uniform vec3 uKeyDir;
+  uniform vec3 uKeyColor;
+  uniform vec3 uRimDir;
+  uniform vec3 uRimColor;
+  uniform vec3 uFillColor;
+
+  varying float vT;
+  varying float vU;
+  varying float vSeed;
+  varying vec3 vWorldPos;
+  varying vec3 vObjRoot;
+  varying vec3 vTangent;
+  varying vec3 vNormal;
+  ${COAT_GENETICS_GLSL}
+
+  void main() {
+    // Soft feathered hair-tip silhouette
+    float edgeDist = abs(vU - 0.5) * 2.0;
+    if (edgeDist > (1.0 - vT * 0.25)) discard;
+
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    vec3 L = normalize(uKeyDir);
+    vec3 R = normalize(uRimDir);
+    vec3 N = normalize(vNormal);
+    vec3 T = normalize(vTangent);
+
+    vec3 albedo = evalCoatColor(vObjRoot, vT, vSeed, uCoatType, uHeadOffset, uHeadScale, uPoseMode);
+
+    // Warm plush multiple-scattering AO (soft 0.68..1.0 — zero muddy dark roots!)
+    float luma = dot(albedo, vec3(0.3, 0.59, 0.11));
+    float rootAO = mix(mix(0.76, 0.93, smoothstep(0.55, 0.88, luma)), 1.05, smoothstep(0.0, 0.75, vT));
+    float groundAO = mix(0.72, 1.0, smoothstep(0.0, 0.16, vObjRoot.y));
+    float diff = max(0.0, (dot(N, L) + 0.58) / 1.58);
+
+    // Silky Kajiya-Kay dual-lobe sheen
+    vec3 H = normalize(L + V);
+    float TdotH = dot(T, H);
+    float sinTH = sqrt(max(0.0, 1.0 - TdotH * TdotH));
+    float spec = pow(sinTH, 32.0) * 0.22 * vT;
+
+    // Warm golden backlit fur halo
+    float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.6);
+    float rimWrap = max(0.0, dot(N, R) * 0.5 + 0.5);
+    vec3 rimGlow = uRimColor * fresnel * rimWrap * (0.20 + 0.85 * vT) * 0.78;
+
+    vec3 color = albedo * (uFillColor * 0.56 + uKeyColor * diff * 1.12) * rootAO * groundAO
+               + uKeyColor * spec + rimGlow;
+    gl_FragColor = vec4(color, 1.0);
+  }
+`;
+
+function buildProceduralFurSystem(baseGeometry, strandCount = 120000, boneMatrices = null, jointPressure = null) {
+  const posAttr = baseGeometry.attributes.position;
+  const normAttr = baseGeometry.attributes.normal;
+  const indexAttr = baseGeometry.index;
+  const triCount = indexAttr.count / 3;
+
+  const cdf = new Float32Array(triCount);
+  let totalWeight = 0;
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const ab = new THREE.Vector3(), ac = new THREE.Vector3(), cross = new THREE.Vector3();
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = indexAttr.getX(t * 3), i1 = indexAttr.getX(t * 3 + 1), i2 = indexAttr.getX(t * 3 + 2);
+    a.fromBufferAttribute(posAttr, i0);
+    b.fromBufferAttribute(posAttr, i1);
+    c.fromBufferAttribute(posAttr, i2);
+    ab.subVectors(b, a);
+    ac.subVectors(c, a);
+    cross.crossVectors(ab, ac);
+    const area = cross.length() * 0.5;
+    const my = (a.y + b.y + c.y) / 3.0;
+    const mz = (a.z + b.z + c.z) / 3.0;
+    const headBoost = (my > HEAD_OFFSET.y - 0.24 && mz > HEAD_OFFSET.z - 0.38) ? 2.5 : 1.0;
+    totalWeight += area * headBoost;
+    cdf[t] = totalWeight;
+  }
+
+  const bladeGeo = new THREE.PlaneGeometry(1.0, 1.0, 1, 3);
+  bladeGeo.translate(0, 0.5, 0);
+
+  const rootPos = new Float32Array(strandCount * 3);
+  const rootNorm = new Float32Array(strandCount * 3);
+  const flowDir = new Float32Array(strandCount * 3);
+  const lengths = new Float32Array(strandCount);
+  const seeds = new Float32Array(strandCount);
+  const skinIdx = new Float32Array(strandCount * 4);
+  const skinWgt = new Float32Array(strandCount * 4);
+  const useSkin = !!boneMatrices;
+
+  let placed = 0, attempts = 0;
+  const maxAttempts = strandCount * 3;
+  let rng = 133791;
+  const rand = () => { rng = (rng * 16807) % 2147483647; return (rng - 1) / 2147483646; };
+
+  while (placed < strandCount && attempts < maxAttempts) {
+    attempts++;
+    const rW = rand() * totalWeight;
+    let lo = 0, hi = triCount - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cdf[mid] < rW) lo = mid + 1; else hi = mid;
+    }
+
+    const i0 = indexAttr.getX(lo * 3), i1 = indexAttr.getX(lo * 3 + 1), i2 = indexAttr.getX(lo * 3 + 2);
+    let r1 = rand(), r2 = rand();
+    if (r1 + r2 > 1.0) { r1 = 1.0 - r1; r2 = 1.0 - r2; }
+    const r0 = 1.0 - r1 - r2;
+
+    const px = posAttr.getX(i0) * r0 + posAttr.getX(i1) * r1 + posAttr.getX(i2) * r2;
+    const py = posAttr.getY(i0) * r0 + posAttr.getY(i1) * r1 + posAttr.getY(i2) * r2;
+    const pz = posAttr.getZ(i0) * r0 + posAttr.getZ(i1) * r1 + posAttr.getZ(i2) * r2;
+
+    let nx = normAttr.getX(i0) * r0 + normAttr.getX(i1) * r1 + normAttr.getX(i2) * r2;
+    let ny = normAttr.getY(i0) * r0 + normAttr.getY(i1) * r1 + normAttr.getY(i2) * r2;
+    let nz = normAttr.getZ(i0) * r0 + normAttr.getZ(i1) * r1 + normAttr.getZ(i2) * r2;
+    const nLen = Math.hypot(nx, ny, nz) || 1;
+    nx /= nLen; ny /= nLen; nz /= nLen;
+
+    const info = getFelineGroomInfo(px, py, pz, nx, ny, nz);
+    if (info.density <= 0 || rand() > info.density) continue;
+
+    // Sleek anatomical tangent combing direction
+    let fx = px * 0.45, fy = -0.88, fz = -0.45;
+    if (info.zone === 'cheek') { fx = Math.sign(px) * 0.95; fy = -0.32; fz = -0.58; }
+    else if (info.zone === 'ear_outer') { fx = Math.sign(px) * 0.22; fy = 0.96; fz = -0.12; }
+    else if (info.zone === 'muzzle') { fx = px * 1.3; fy = -0.10; fz = -0.72; }
+    else if (info.zone === 'crown') { fx = px * 0.40; fy = 0.22; fz = -0.90; }
+    else if (info.zone === 'leg' || info.zone === 'paw') { fx = 0.0; fy = -0.96; fz = 0.22; }
+    else if (info.zone === 'tail') { if (getActiveFelinePose().modeInt === 1) { fx = 0.0; fy = 0.88; fz = -0.35; } else { fx = -pz * 0.7; fy = -0.22; fz = px * 0.7; } }
+
+    // Project cleanly onto tangent plane with low outward loft (0.14) for plush velvety lay!
+    const dot = fx * nx + fy * ny + fz * nz;
+    fx = fx - nx * dot + nx * 0.06;
+    fy = fy - ny * dot + ny * 0.06;
+    fz = fz - nz * dot + nz * 0.06;
+    const fLen = Math.hypot(fx, fy, fz) || 1;
+
+    rootPos[placed * 3] = px; rootPos[placed * 3 + 1] = py; rootPos[placed * 3 + 2] = pz;
+    rootNorm[placed * 3] = nx; rootNorm[placed * 3 + 1] = ny; rootNorm[placed * 3 + 2] = nz;
+    flowDir[placed * 3] = fx / fLen; flowDir[placed * 3 + 1] = fy / fLen; flowDir[placed * 3 + 2] = fz / fLen;
+    lengths[placed] = info.length * (0.84 + rand() * 0.32);
+    seeds[placed] = rand();
+    if (useSkin) {
+      computeFelineSkinWeights(px, py, pz, skinIdx, skinWgt, placed * 4);
+    } else {
+      skinWgt[placed * 4] = 1.0;
+    }
+    placed++;
+  }
+
+  const instGeo = new THREE.InstancedBufferGeometry();
+  instGeo.index = bladeGeo.index;
+  instGeo.attributes.position = bladeGeo.attributes.position;
+  instGeo.attributes.uv = bladeGeo.attributes.uv;
+  instGeo.setAttribute('aRootPos', new THREE.InstancedBufferAttribute(rootPos.subarray(0, placed * 3), 3));
+  instGeo.setAttribute('aRootNorm', new THREE.InstancedBufferAttribute(rootNorm.subarray(0, placed * 3), 3));
+  instGeo.setAttribute('aFlowDir', new THREE.InstancedBufferAttribute(flowDir.subarray(0, placed * 3), 3));
+  instGeo.setAttribute('aLength', new THREE.InstancedBufferAttribute(lengths.subarray(0, placed), 1));
+  instGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds.subarray(0, placed), 1));
+  instGeo.setAttribute('aSkinIndex', new THREE.InstancedBufferAttribute(skinIdx.subarray(0, placed * 4), 4));
+  instGeo.setAttribute('aSkinWeight', new THREE.InstancedBufferAttribute(skinWgt.subarray(0, placed * 4), 4));
+  instGeo.instanceCount = placed;
+
+  const furMat = new THREE.ShaderMaterial({
+    vertexShader: STRAND_VS,
+    fragmentShader: STRAND_FS,
+    uniforms: {
+      uUseSkinning: { value: boneMatrices ? 1 : 0 },
+      uBoneMatrices: { value: boneMatrices || makeIdentityBoneArray() },
+      uJointPressure: { value: jointPressure || makeDefaultPressure() },
+      uFurScale: { value: 1.0 },
+      uSoftFlow: { value: 0.45 },
+      uCoatType: { value: 0 },
+      uPoseMode: { value: getActiveFelinePose().modeInt },
+      uHeadOffset: { value: new THREE.Vector3(HEAD_OFFSET.x, HEAD_OFFSET.y, HEAD_OFFSET.z) },
+      uHeadScale: { value: getActiveFelinePose().headScale || 1.0 },
+      uKeyDir: { value: new THREE.Vector3(0.65, 0.72, 0.55).normalize() },
+      uKeyColor: { value: new THREE.Color(0xfff4e4) },
+      uRimDir: { value: new THREE.Vector3(-0.7, 0.55, -0.85).normalize() },
+      uRimColor: { value: new THREE.Color(0xffc985) },
+      uFillColor: { value: new THREE.Color(0x95b6db) }
+    },
+    side: THREE.DoubleSide
+  });
+
+  const mesh = new THREE.Mesh(instGeo, furMat);
+  mesh.frustumCulled = false;
+  return { mesh, material: furMat, count: placed, maxCount: placed };
+}
+
+
+/**
+ * studio/photo-stage.js
+ * Procedural Studio Window-Light HDRI Environment Map (PMREM).
+ */
+function createStudioWindowEnvMap(renderer) {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0x14171c);
+
+  const win1 = new THREE.Mesh(new THREE.PlaneGeometry(6, 5), new THREE.MeshBasicMaterial({ color: 0xfff4e0 }));
+  win1.position.set(5.5, 4.5, 5.5); win1.lookAt(0, 0, 0); envScene.add(win1);
+
+  const win2 = new THREE.Mesh(new THREE.PlaneGeometry(8, 6), new THREE.MeshBasicMaterial({ color: 0x6287b8 }));
+  win2.position.set(-7, 3, 2); win2.lookAt(0, 0, 0); envScene.add(win2);
+
+  const rim = new THREE.Mesh(new THREE.PlaneGeometry(7, 3.5), new THREE.MeshBasicMaterial({ color: 0xffba70 }));
+  rim.position.set(-3.5, 4.0, -7.5); rim.lookAt(0, 0, 0); envScene.add(rim);
+
+  const envRT = pmrem.fromScene(envScene, 0.035);
+  pmrem.dispose();
+  return envRT.texture;
+}
+
+
+/**
+ * main.js — V2.0 Pure-Code 27-Bone Skeletal Rigging + Walk / Run / Lick Paw Motion Engine.
+ */
+
+
+
+
+
+
+
+
+function createPedestalShadowTex() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 256;
+  const ctx = c.getContext('2d');
+  const g = ctx.createRadialGradient(128, 128, 18, 128, 128, 122);
+  g.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
+  g.addColorStop(0.6, 'rgba(0, 0, 0, 0.34)');
+  g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  return new THREE.CanvasTexture(c);
+}
+
+function bootFelineAssetStudio() {
+  const container = document.getElementById('viewport');
+  const w = Math.max(1, container.clientWidth);
+  const h = Math.max(1, container.clientHeight);
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x111317);
+
+  const camera = new THREE.PerspectiveCamera(34, w / h, 0.1, 40);
+
+  const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(w, h);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  container.appendChild(renderer.domElement);
+
+  scene.environment = createStudioWindowEnvMap(renderer);
+
+  const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.55);
+  keyLight.position.set(3.2, 4.2, 3.2);
+  scene.add(keyLight);
+
+  const fillLight = new THREE.DirectionalLight(0x8cb2dc, 0.65);
+  fillLight.position.set(-4.0, 2.0, 2.2);
+  scene.add(fillLight);
+
+  const rimLight = new THREE.DirectionalLight(0xffc985, 1.35);
+  rimLight.position.set(-2.5, 3.2, -3.5);
+  scene.add(rimLight);
+
+  const pedGeo = new THREE.CylinderGeometry(1.16, 1.28, 0.18, 56);
+  const pedMat = new THREE.MeshStandardMaterial({ color: 0x1a1d24, roughness: 0.45, metalness: 0.25 });
+  const pedestal = new THREE.Mesh(pedGeo, pedMat);
+  pedestal.position.y = -0.09;
+  scene.add(pedestal);
+
+  const shadowPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.9, 1.9),
+    new THREE.MeshBasicMaterial({ map: createPedestalShadowTex(), transparent: true, depthWrite: false })
+  );
+  shadowPlane.rotation.x = -Math.PI / 2;
+  shadowPlane.position.set(0.0, 0.004, 0.0);
+  scene.add(shadowPlane);
+
+  const eyeHues = ['amber', 'emerald', 'amber', 'emerald'];
+  let curPupil = 0.24;
+  let curCoat = 0;
+  let curStage = 'full';
+  let curDensity = 120000;
+  let curFurScale = 1.0;
+  let curSoftFlow = 0.45;
+  let curLightDeg = 42;
+  let curView = 'full';
+  let showSkeleton = false;
+
+  let motionMode = 'walk'; // 'walk' | 'run' | 'lick' | 'manual'
+  let motionTime = 0;
+  let motionSpeed = 1.0;
+  const rigParams = { ...RIG_ACTION_PRESETS.neutral };
+
+  let catGroup = null;
+  let catMesh = null;
+  let clayMat = null;
+  let skinUndercoatMat = null;
+  let organs = null;
+  let paws = null;
+  let fur = null;
+  let rig = null;
+
+  const orbit = {
+    yaw: -0.92, pitch: 0.08, dist: 3.45, targetY: 0.78, targetZ: 0.04,
+    tYaw: -0.92, tPitch: 0.08, tDist: 3.45, tTargetY: 0.78, tTargetZ: 0.04,
+    autoSpin: false, dragging: false, lx: 0, ly: 0
+  };
+
+  function applyCameraPreset(viewName, snap = false) {
+    curView = viewName;
+    const camCfg = getActiveFelinePose().camera[viewName] || getActiveFelinePose().camera.full;
+    orbit.tYaw = camCfg.yaw;
+    orbit.tPitch = camCfg.pitch;
+    orbit.tDist = camCfg.dist;
+    orbit.tTargetY = camCfg.targetY;
+    orbit.tTargetZ = camCfg.targetZ;
+    if (snap) {
+      orbit.yaw = orbit.tYaw;
+      orbit.pitch = orbit.tPitch;
+      orbit.dist = orbit.tDist;
+      orbit.targetY = orbit.tTargetY;
+      orbit.targetZ = orbit.tTargetZ;
+    }
+  }
+
+  function setPawsVisible(vis) {
+    if (!paws) return;
+    Object.values(paws.pawsMap).forEach((entry) => { entry.mesh.visible = vis; });
+  }
+
+  function applyStageState() {
+    if (!catMesh) return;
+    if (curStage === 'clay') {
+      catMesh.material = clayMat; organs.group.visible = false; setPawsVisible(false); fur.mesh.visible = false;
+    } else if (curStage === 'organs') {
+      catMesh.material = clayMat; organs.group.visible = true; setPawsVisible(true); fur.mesh.visible = false;
+    } else {
+      catMesh.material = skinUndercoatMat; organs.group.visible = true; setPawsVisible(true); fur.mesh.visible = true;
+    }
+  }
+
+  function applyLightAngle() {
+    const rad = THREE.MathUtils.degToRad(curLightDeg);
+    const lx = Math.sin(rad) * 4.2, lz = Math.cos(rad) * 4.2;
+    keyLight.position.set(lx, 4.0, lz);
+    if (fur) fur.material.uniforms.uKeyDir.value.set(lx, 4.0, lz).normalize();
+    if (skinUndercoatMat) skinUndercoatMat.uniforms.uKeyDir.value.set(lx, 4.0, lz).normalize();
+    if (clayMat) clayMat.uniforms.uKeyDir.value.set(lx, 4.0, lz).normalize();
+  }
+
+  function buildCatPose(poseName, snapCamera = false) {
+    if (catGroup) {
+      scene.remove(catGroup);
+      catGroup.traverse((obj) => {
+        if (obj.geometry) obj.geometry.dispose();
+        if (obj.material) {
+          if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+          else obj.material.dispose();
+        }
+      });
+    }
+
+    const pose = setFelinePose(poseName);
+    const isRigged = poseName === 'standing';
+    document.getElementById('motion-controls').classList.toggle('disabled', !isRigged);
+    document.getElementById('rig-controls').classList.toggle('disabled', !isRigged);
+
+    catGroup = new THREE.Group();
+    scene.add(catGroup);
+
+    rig = null;
+    let boneMats = null;
+    let jointPres = null;
+    if (isRigged) {
+      rig = createFelineRig();
+      rig.visGroup.visible = showSkeleton;
+      catGroup.add(rig.rigRoot);
+      catGroup.add(rig.visGroup);
+      boneMats = rig.boneMatrices;
+      jointPres = rig.jointPressure;
+    }
+
+    const t0 = performance.now();
+    const catGeo = buildSurfaceNetsGeometry(evalFelineBustSDF, pose.bounds, 66, pose.headFocus);
+    if (isRigged) {
+      attachSkinAttributesToGeometry(catGeo);
+    } else {
+      const cnt = catGeo.attributes.position.count;
+      catGeo.setAttribute('aSkinIndex', new THREE.BufferAttribute(new Float32Array(cnt * 4), 4));
+      const wgt = new Float32Array(cnt * 4);
+      for (let i = 0; i < cnt; i++) wgt[i * 4] = 1.0;
+      catGeo.setAttribute('aSkinWeight', new THREE.BufferAttribute(wgt, 4));
+    }
+    const tMesh = performance.now() - t0;
+
+    clayMat = createSkinnedClayMaterial(boneMats, jointPres);
+    skinUndercoatMat = createVelvetUndercoatMaterial(boneMats, jointPres);
+    skinUndercoatMat.uniforms.uCoatType.value = curCoat;
+    catMesh = new THREE.Mesh(catGeo, skinUndercoatMat);
+    catMesh.frustumCulled = false;
+    catGroup.add(catMesh);
+
+    organs = buildFelineOrgans(curPupil);
+    organs.updatePupil(curPupil, eyeHues[curCoat]);
+    paws = buildFelinePaws();
+
+    if (isRigged) {
+      rig.attachToBone(organs.group, 6, [HEAD_OFFSET.x, HEAD_OFFSET.y, HEAD_OFFSET.z]);
+      rig.attachToBone(paws.pawsMap.fpL.mesh, 15, paws.pawsMap.fpL.worldPos);
+      rig.attachToBone(paws.pawsMap.fpR.mesh, 18, paws.pawsMap.fpR.worldPos);
+      rig.attachToBone(paws.pawsMap.hpL.mesh, 22, paws.pawsMap.hpL.worldPos);
+      rig.attachToBone(paws.pawsMap.hpR.mesh, 26, paws.pawsMap.hpR.worldPos);
+      if (motionMode === 'manual') {
+        rig.applyParams(rigParams);
+        organs.setTongueOut(0);
+      } else {
+        const res = evaluateFelineMotion(rig, motionMode, motionTime);
+        organs.setTongueOut(res.tongueOut);
+      }
+    } else {
+      catGroup.add(organs.group);
+      catGroup.add(paws.group);
+    }
+
+    const t1 = performance.now();
+    fur = buildProceduralFurSystem(catGeo, 160000, boneMats, jointPres);
+    fur.mesh.geometry.instanceCount = Math.min(curDensity, fur.maxCount);
+    fur.material.uniforms.uCoatType.value = curCoat;
+    fur.material.uniforms.uFurScale.value = curFurScale;
+    fur.material.uniforms.uSoftFlow.value = curSoftFlow;
+    const tFur = performance.now() - t1;
+    catGroup.add(fur.mesh);
+
+    applyStageState();
+    applyLightAngle();
+    applyCameraPreset(curView, snapCamera);
+
+    document.getElementById('stat-tris').textContent = Math.round(catGeo.index.count / 3).toLocaleString();
+    document.getElementById('stat-strands').textContent = fur.mesh.geometry.instanceCount.toLocaleString();
+    document.getElementById('stat-ms').textContent = Math.round(tMesh + tFur) + ' ms';
+  }
+
+  let rafPending = false;
+  let lastTime = performance.now();
+
+  function renderOnce() {
+    const cp = Math.cos(orbit.pitch);
+    camera.position.set(
+      Math.sin(orbit.yaw) * cp * orbit.dist,
+      orbit.targetY + Math.sin(orbit.pitch) * orbit.dist,
+      orbit.targetZ + Math.cos(orbit.yaw) * cp * orbit.dist
+    );
+    camera.lookAt(0, orbit.targetY, orbit.targetZ);
+    renderer.render(scene, camera);
+  }
+
+  function requestRender() {
+    if (rafPending) return;
+    rafPending = true;
+    lastTime = performance.now();
+    requestAnimationFrame(stepRender);
+  }
+
+  function stepRender(now) {
+    rafPending = false;
+    const dt = Math.min((now - lastTime) / 1000, 0.05);
+    lastTime = now;
+
+    const isAnimating = !!(rig && motionMode !== 'manual');
+    if (isAnimating) {
+      motionTime += dt * motionSpeed;
+      const res = evaluateFelineMotion(rig, motionMode, motionTime);
+      if (organs) organs.setTongueOut(res.tongueOut);
+    }
+
+    if (orbit.autoSpin) orbit.tYaw += dt * 0.45;
+    const k = Math.min(1, dt * 10);
+    orbit.yaw += (orbit.tYaw - orbit.yaw) * k;
+    orbit.pitch += (orbit.tPitch - orbit.pitch) * k;
+    orbit.dist += (orbit.tDist - orbit.dist) * k;
+    orbit.targetY += (orbit.tTargetY - orbit.targetY) * k;
+    orbit.targetZ += (orbit.tTargetZ - orbit.targetZ) * k;
+
+    renderOnce();
+
+    const settled = !isAnimating && !orbit.autoSpin && !orbit.dragging
+      && Math.abs(orbit.tYaw - orbit.yaw) < 0.0004
+      && Math.abs(orbit.tPitch - orbit.pitch) < 0.0004
+      && Math.abs(orbit.tDist - orbit.dist) < 0.001
+      && Math.abs(orbit.tTargetY - orbit.targetY) < 0.001
+      && Math.abs(orbit.tTargetZ - orbit.targetZ) < 0.001;
+
+    if (!settled) {
+      rafPending = true;
+      requestAnimationFrame(stepRender);
+    }
+  }
+
+  buildCatPose('standing', true);
+  requestRender();
+
+  const dom = renderer.domElement;
+  dom.addEventListener('pointerdown', (e) => {
+    orbit.dragging = true; orbit.lx = e.clientX; orbit.ly = e.clientY;
+    if (orbit.autoSpin) {
+      orbit.autoSpin = false;
+      document.getElementById('btn-spin').classList.remove('active');
+    }
+    requestRender();
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!orbit.dragging) return;
+    orbit.tYaw -= (e.clientX - orbit.lx) * 0.0075;
+    orbit.tPitch = THREE.MathUtils.clamp(orbit.tPitch + (e.clientY - orbit.ly) * 0.006, -0.35, 1.05);
+    orbit.lx = e.clientX; orbit.ly = e.clientY;
+    requestRender();
+  });
+  window.addEventListener('pointerup', () => { orbit.dragging = false; });
+  dom.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    orbit.tDist = THREE.MathUtils.clamp(orbit.tDist + e.deltaY * 0.003, 1.55, 6.8);
+    requestRender();
+  }, { passive: false });
+
+  function setMotionMode(mode) {
+    motionMode = mode;
+    document.querySelectorAll('[data-motion]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.motion === mode);
+    });
+    if (mode === 'manual' && rig) {
+      rig.applyParams(rigParams);
+      if (organs) organs.setTongueOut(0);
+    } else if (mode === 'lick') {
+      orbit.tYaw = -0.58; orbit.tPitch = 0.06; orbit.tDist = 2.75; orbit.tTargetY = 0.85; orbit.tTargetZ = 0.25;
+    }
+    requestRender();
+  }
+
+  document.querySelectorAll('[data-motion]').forEach((btn) => {
+    btn.addEventListener('click', () => setMotionMode(btn.dataset.motion));
+  });
+
+  document.getElementById('sl-speed').addEventListener('input', (e) => {
+    motionSpeed = parseFloat(e.target.value);
+    document.getElementById('val-speed').textContent = motionSpeed.toFixed(2) + 'x';
+  });
+
+  const sliderSpecs = [
+    ['headPitch', true], ['headYaw', true], ['headRoll', true], ['earPin', false],
+    ['spineArch', false], ['leftPawLift', false], ['rightPawLift', false],
+    ['wristFlex', false], ['crouch', false], ['tailWag', false], ['tailLift', false]
+  ];
+
+  function syncRigSlidersUI() {
+    sliderSpecs.forEach(([key, isAngle]) => {
+      const val = rigParams[key] || 0;
+      const sl = document.getElementById('sl-' + key);
+      const lb = document.getElementById('val-' + key);
+      if (sl) sl.value = val;
+      if (lb) lb.textContent = isAngle ? Math.round(val * 57.3) + '°' : Math.round(val * 100) + '%';
+    });
+  }
+
+  sliderSpecs.forEach(([key, isAngle]) => {
+    const sl = document.getElementById('sl-' + key);
+    const lb = document.getElementById('val-' + key);
+    if (!sl) return;
+    sl.addEventListener('input', (e) => {
+      const val = parseFloat(e.target.value);
+      rigParams[key] = val;
+      if (lb) lb.textContent = isAngle ? Math.round(val * 57.3) + '°' : Math.round(val * 100) + '%';
+      document.querySelectorAll('[data-action]').forEach((b) => b.classList.remove('active'));
+      if (motionMode !== 'manual') setMotionMode('manual');
+      else if (rig) { rig.applyParams(rigParams); requestRender(); }
+    });
+  });
+
+  document.querySelectorAll('[data-action]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-action]').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      Object.assign(rigParams, RIG_ACTION_PRESETS[btn.dataset.action] || RIG_ACTION_PRESETS.neutral);
+      syncRigSlidersUI();
+      setMotionMode('manual');
+    });
+  });
+
+  document.getElementById('btn-skel').addEventListener('click', (e) => {
+    showSkeleton = !showSkeleton;
+    e.target.classList.toggle('active', showSkeleton);
+    if (rig) {
+      rig.visGroup.visible = showSkeleton;
+      rig.updateMatrices();
+    }
+    requestRender();
+  });
+
+  document.querySelectorAll('[data-pose]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-pose]').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      buildCatPose(btn.dataset.pose, false);
+      requestRender();
+    });
+  });
+
+  document.querySelectorAll('[data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-view]').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      applyCameraPreset(btn.dataset.view, false);
+      requestRender();
+    });
+  });
+
+  document.querySelectorAll('[data-stage]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-stage]').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      curStage = btn.dataset.stage;
+      applyStageState();
+      requestRender();
+    });
+  });
+
+  document.querySelectorAll('[data-coat]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-coat]').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      curCoat = parseInt(btn.dataset.coat, 10);
+      fur.material.uniforms.uCoatType.value = curCoat;
+      skinUndercoatMat.uniforms.uCoatType.value = curCoat;
+      organs.updatePupil(curPupil, eyeHues[curCoat]);
+      requestRender();
+    });
+  });
+
+  document.getElementById('sl-fur-len').addEventListener('input', (e) => {
+    curFurScale = parseFloat(e.target.value);
+    fur.material.uniforms.uFurScale.value = curFurScale;
+    document.getElementById('val-fur-len').textContent = curFurScale.toFixed(2) + 'x';
+    requestRender();
+  });
+
+  document.getElementById('sl-clump').addEventListener('input', (e) => {
+    curSoftFlow = parseFloat(e.target.value);
+    fur.material.uniforms.uSoftFlow.value = curSoftFlow;
+    document.getElementById('val-clump').textContent = Math.round(curSoftFlow * 100) + '%';
+    requestRender();
+  });
+
+  document.getElementById('sl-pupil').addEventListener('input', (e) => {
+    curPupil = parseFloat(e.target.value);
+    organs.updatePupil(curPupil, eyeHues[curCoat]);
+    document.getElementById('val-pupil').textContent = Math.round(curPupil * 100) + '%';
+    requestRender();
+  });
+
+  document.getElementById('sl-light').addEventListener('input', (e) => {
+    curLightDeg = parseFloat(e.target.value);
+    applyLightAngle();
+    document.getElementById('val-light').textContent = Math.round(curLightDeg) + '°';
+    requestRender();
+  });
+
+  document.getElementById('btn-spin').addEventListener('click', (e) => {
+    orbit.autoSpin = !orbit.autoSpin;
+    e.target.classList.toggle('active', orbit.autoSpin);
+    if (orbit.autoSpin) requestRender();
+  });
+
+  document.querySelectorAll('[data-density]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-density]').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      curDensity = parseInt(btn.dataset.density, 10);
+      const cnt = Math.min(curDensity, fur.maxCount);
+      fur.mesh.geometry.instanceCount = cnt;
+      document.getElementById('stat-strands').textContent = cnt.toLocaleString();
+      requestRender();
+    });
+  });
+
+  window.addEventListener('resize', () => {
+    const nw = Math.max(1, container.clientWidth), nh = Math.max(1, container.clientHeight);
+    camera.aspect = nw / nh;
+    camera.updateProjectionMatrix();
+    renderer.setSize(nw, nh);
+    requestRender();
+  });
+}
+
+window.addEventListener('load', () => bootFelineAssetStudio());
+</script>
+</body>
+</html>
