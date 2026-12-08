@@ -123,7 +123,11 @@ export const STANDING = {
     shoulder: { x: 0.100, y: 0.596, z: 0.252 },
     elbow:    { x: 0.104, y: 0.335, z: 0.226 },
     wrist:    { x: 0.100, y: 0.098, z: 0.286 },
-    paw:      { x: 0.098, y: 0.040, z: 0.300 },
+    // paw.y must EQUAL rPawY down here, or the pad's underside floats. It was
+    // 0.040 against a 0.036 radius — a 4 mm gap under the front paws only, which
+    // read as the cat standing on tiptoe. The ellipsoid bottom (paw.y - rPawY)
+    // is what the ground clamp in the SDF then flattens at y = 0.
+    paw:      { x: 0.098, y: 0.036, z: 0.300 },
     triceps:  { x: 0.100, y: 0.372, z: 0.212, rx: 0.042, ry: 0.054, rz: 0.058 },
     carpus:   { x: 0.100, y: 0.112, z: 0.284, rx: 0.028, ry: 0.024, rz: 0.034 },
     // TAPER IS WHAT MAKES A LEG READ AS A LEG. Measured on the x=0.100 slice the

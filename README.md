@@ -1,13 +1,84 @@
-# Feline Procedural 3D (V0.1) — 纯代码超精细 3D 猫咪资产原型
+# Feline Procedural 3D — 纯代码生成的 3D 猫咪资产
 
-零外部 `.glb` 模型、零外部贴图，100% 由纯数学函数与 WebGL 着色器在浏览器实时生成的 3D 猫咪胸像资产。
+零外部 `.glb`、零贴图、零烘焙动画。整只猫——形体、骨架、毛发、皮肤——全部由数学函数与 WebGL 着色器在浏览器里实时生成。
 
-## 目录结构
-- `index.html`：模块化入口页面（通过本地 HTTP 服务器如 `python3 -m http.server 8080` 或 `npx serve .` 打开）
-- `src/core/sdf-math.js`：SDF 有向距离场原语、Smooth-Min 融合与挖槽算子
-- `src/core/surface-nets.js`：纯 JS Surface Nets 等值面网格化 + Taubin 保体积平滑 + 解析法线
-- `src/anatomy/feline-bust-sdf.js`：猫科头骨、颧骨、眼眶、鼻梁、胡须垫、凹面耳廓与胸像解剖配方
-- `src/organs/feline-organs.js`：双层折射猫眼（纤维虹膜+竖瞳+湿润角膜）、鹅卵石湿润鼻头、多排胡须与耳毛
-- `src/groom/strand-groomer.js`：52,000+ GPU 实例化簇化 3D 发丝、分区梳理流场、Agouti 三段色环与逆光着色器
-- `src/studio/photo-stage.js`：程序化窗光 HDRI 摄影棚
-- `src/main.js`：主装配与 360° 检视交互控制器
+**在线演示：<https://code2ThreeD.github.io/feline-procedural-3d/>**
+
+![35,912 面 · 120,000 根发丝 · 27 骨骼 · 构建约 2.5 s](https://img.shields.io/badge/build-2.5s-f59e0b)
+
+## 它是什么
+
+一只站立的家猫，从有向距离场（SDF）一层层算出来：
+
+```
+解剖配方 (feline-spec.js)  ──►  SDF 雕塑（椭球 / 圆锥 / smin / ssub）
+                                        │
+                              Surface Nets 等值面提取 + Taubin 保体积平滑
+                                        │
+                    ┌───────────────────┼───────────────────┐
+                    ▼                   ▼                   ▼
+              27 骨骼蒙皮         程序化器官            12 万根 GPU 实例化发丝
+                    │                   │                   │
+                    └──── 解析式 IK + 姿态混合 ──┴──── 分区梳理流场 + 逆光着色 ┘
+```
+
+`feline-spec.js` 是唯一的事实来源：**同一个文件既驱动 SDF 雕刻，也驱动骨骼绑定**，所以关节移动时网格和骨架不可能各说各话。
+
+## 技术要点
+
+- **躯干是扫掠放样，不是球链。** 球与球 `smin` 融合在每个接缝处都会外扩约 k/4；在半径 0.19 的躯干上那是 17% 的鼓包，会读成毛毛虫。改用 Catmull-Rom 样条的扫掠椭圆，轮廓没有接缝起伏。
+- **网格分辨率按轴弯曲分配。** 头部/耳部所在区域用高斯权重加密采样（`buildAxisCoords`），同一张 90³ 网格里，面部的体素比躯干细一倍多。
+- **蒙皮权重由雕刻自身的图元门控**，不是包围盒——腿部骨骼抢不到腹部和尾巴的顶点。跑动姿态的撕裂面积降到 0.59%。
+- **IK 是解析式两骨解 + pole vector**，后腿用显式跖骨解，站立姿态与雕塑出的形态严格吻合（四条腿误差 0.0 mm）。
+- **毛发是实例化刀片，不是曲线。** 密度、长度、流向来自逐点梳理场；蒙皮、关节受压膨胀、Kajiya-Kay 各向异性高光都在着色器里完成。
+
+## 交互
+
+| 分组 | 内容 |
+|---|---|
+| 基础姿态 | 四肢站立（27 骨骼可动）· 慵懒坐姿 |
+| 生物力学动作 | 优雅猫步 · 疾驰奔跑 · 舔爪洗脸 · **坐着站起来** · **卧着站起来** · **舔毛后警觉** · 手动静姿 |
+| 手动微调 | 抬头低头 · 左右转头 · 歪头 · 耳朵后压 · 拱背塌腰 · 前后爪抬起 · 前腕弯曲 · 四肢蹲伏 · 尾巴摆动 |
+
+拖拽旋转 360°，滚轮缩放，可一键显示 27 骨骼透视。
+
+## 文件结构
+
+| 文件 | 职责 |
+|---|---|
+| `index.html` | 入口页面 + 控制面板 |
+| `src/anatomy/feline-spec.js` | **唯一事实来源**：比例、关节坐标、躯干放样站点、采样边界 |
+| `src/anatomy/feline-bust-sdf.js` | 头骨、颧骨、眼眶、鼻梁、胡须垫、耳廓、四肢质量的 SDF 配方；也提供逐点梳理分区 |
+| `src/core/sdf-math.js` | SDF 原语：椭球、圆锥胶囊、`smin` / `ssub` / `smax`、有限差分法线 |
+| `src/core/surface-nets.js` | Surface Nets 等值面提取、轴加密、Taubin 保体积平滑、耳内粉色顶点色 |
+| `src/core/loft.js` | 躯干扫掠椭圆放样与距离查询 |
+| `src/rig/feline-rig.js` | 27 骨骼定义，全部从 `feline-spec.js` 推导 |
+| `src/rig/feline-ik.js` | 解析式两骨 IK + pole vector |
+| `src/rig/feline-motion.js` | 姿态关键帧、分区时间窗混合、步态 |
+| `src/groom/strand-groomer.js` | 12 万根 GPU 实例化发丝、梳理流场、毛色与逆光着色器 |
+| `src/organs/feline-organs.js` | 双层折射猫眼（纤维虹膜 + 竖瞳）、湿润鼻头、胡须 |
+| `src/organs/feline-paws.js` | 白色爪部代理网格（肉垫 + 趾） |
+| `src/studio/photo-stage.js` | 程序化窗光摄影棚 |
+| `src/main.js` | 装配、相机、UI 绑定 |
+
+## 本地运行
+
+ES 模块不能从 `file://` 加载，需要任意静态服务器：
+
+```bash
+python -m http.server 8099
+# 打开 http://127.0.0.1:8099/
+```
+
+依赖只有 CDN 上的 three.js r128，无需 `npm install`。
+
+## 现状与已知限制
+
+- 这是**阶段性进展**版本，仍在迭代体态、面部和毛发细节。
+- 前爪底面比地面高约 4 mm（`rPawY` 调小后未同步 `paw.y`），待修。
+- `standalone_preview.html` 是早期单文件版本，不包含当前的动作与骨骼面板，仅供参考。
+- 风格化而非扫描级写实；SDF 擅长轮廓与体积，毛发是近似而非逐根仿真。
+
+## 许可
+
+代码以 MIT 许可发布。

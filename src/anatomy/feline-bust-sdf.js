@@ -221,6 +221,12 @@ export function evalFelineBustSDF(x, y, z) {
     dBody = evalSeatedBody(x, y, z, ax);
   }
   let d = SDF.smin(dHead, dBody, 0.055);
+  // FLOOR CLAMP. A soft max rounds the paw-to-ground junction inward by k/4, so
+  // at k = 0.025 the pad's underside stops ~6 mm above y = 0. Kept at 0.025 on
+  // purpose: the sit and lie pelvis offsets in rig/feline-motion.js were tuned
+  // against exactly this number, and tightening it here would trade a 6 mm
+  // standing gap for a body that sinks through the floor in both seated poses.
+  // If this ever needs to go tighter, retune P.pelvis for sit and lie with it.
   d = SDF.smax(d, -y, 0.025);
   return d;
 }
